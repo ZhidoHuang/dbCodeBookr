@@ -2,7 +2,7 @@
 % Please edit documentation in R/yyds_new_onset_followup.R
 \name{yyds_new_onset_followup}
 \alias{yyds_new_onset_followup}
-\title{长格式转宽格式，生成疾病的事件状态和新发随访时间}
+\title{将长表转换为每人一行的疾病随访结局}
 \usage{
 yyds_new_onset_followup(
   data,
@@ -10,193 +10,73 @@ yyds_new_onset_followup(
   id_col = "id",
   visit_year_col = "iyear",
   visit_month_col = "imonth",
-  keep_year_col = "year"
+  keep_year_col = "year",
+  baseline = NULL
 )
 }
 \arguments{
-\item{data}{长格式数据框或 tibble。每行表示一位受试者在一个
-随访时间点的一条记录。}
+\item{data}{长格式数据框，每行一名受访者的一次访谈。}
 
-\item{disease_cols}{字符向量，指定需要处理的疾病状态变量名。
-每个疾病变量应使用以下编码：
-\itemize{
-\item \code{1}：存在该疾病；
-\item \code{0}：不存在该疾病；
-\item \code{NA}：该次随访未测量或疾病状态缺失。
-}}
+\item{disease_cols}{疾病列名组成的字符向量。1 表示报告患病，0 表示未报告患病，
+NA 表示本次状态未知。}
 
-\item{id_col}{单个字符串，受试者唯一标识变量名。
-默认值为 \code{"id"}。}
+\item{id_col}{受访者编号列名。}
 
-\item{visit_year_col}{单个字符串，随访年份变量名。
-该变量与随访月份变量共同用于确定随访时间。
-默认值为 \code{"iyear"}。}
+\item{visit_year_col}{实际访谈年列名，按公历年记录。}
 
-\item{visit_month_col}{单个字符串，随访月份变量名。
-默认值为 \code{"imonth"}。}
+\item{visit_month_col}{实际访谈月列名，取值为 1 至 12。}
 
-\item{keep_year_col}{单个字符串，需要保留在最终结果中的年份变量名。
-每位受试者保留其最早有效随访记录对应的该变量值。
-默认值为 \code{"year"}。}
+\item{keep_year_col}{调查年或波次列名。跨年访谈仍保留原调查期。}
+
+\item{baseline}{新分析建议显式指定 \code{"first_valid"}，各病以首次有
+0 或 1 的访谈为基线。\code{"first_visit"} 则统一使用个人首次访谈。
+省略或传入 \code{NULL} 时保留旧版算法和输出列，见下文。}
 }
 \value{
-一个宽格式 tibble，每位受试者一行。
-
-返回列依次包括：
-
+每人一行的 tibble。指定 \code{baseline} 时，编号后按输入顺序
+为每种疾病（以 stroke 为例）返回三列：
 \itemize{
-\item 受试者唯一标识变量；
-\item 保留的年份变量；
-\item 每个原疾病事件状态变量；
-\item 每个疾病对应的 \code{*_followup} 随访时间变量。
+\item \code{stroke_year}：基线对应的调查期，取自 \code{keep_year_col}。
+\item \code{stroke}：基线后首次报告患病为 1，随访期间未报告为 0。
+\item \code{stroke_followup}：基线至事件或删失的月数。
 }
-
-疾病事件状态变量的含义为：
-
-\itemize{
-\item \code{1}：至少观察到一次疾病状态为 \code{1}，
-包括基线已有疾病；
-\item \code{0}：至少有一次非缺失测量，但始终未观察到
-疾病状态为 \code{1}；
-\item \code{NA}：该疾病在所有随访时间点均缺失。
-}
-
-随访时间变量的含义为：
-
-\itemize{
-\item 非负数：从统一随访起点到事件或删失时间的月数；
-\item \code{NA}：基线已有疾病，或该疾病所有测量均缺失。
-}
+不能入组或没有有效随访时，结局和月数均为 NA。能确定的基线调查期仍保留。
 }
 \description{
-将包含重复随访记录的长格式数据转换为受试者层面的宽格式数据，
-并对指定的多个疾病变量统一计算事件状态和随访时间。
+用实际访谈年月计算随访月数，保留基线对应的调查年，方便匹配同一期的协变量。
 }
 \details{
-函数首先使用随访年份和月份构造连续月份：
+仅使用有编号且访谈年月完整的记录确定时间。每人至少有一次可定位的访谈
+才进入宽表。若同月有多条记录，保留相应记录中顺序最早的调查期，
+该月出现过 1 即视为报告患病。
 
-\deqn{absolute\ month = visit\ year \times 12 + visit\ month}
+指定基线方式时，只有基线为 0，且之后至少一个月有该病的有效回答，
+才计算该病的随访结局。基线为 1 时，即使后来回答 0，也不重新入组。
+例如记录为 NA、0、1 时，\code{"first_valid"} 从第二次访谈算起，
+\code{"first_visit"} 因首次状态未知而不计算该病结局。
 
-每位受试者最早的有效随访年月被定义为统一随访起点。
-该起点与具体疾病状态是否缺失无关。
-
-对每位受试者的每种疾病，按照以下规则计算：
-
-\enumerate{
-\item 如果该疾病至少出现过一次状态 \code{1}，
-则疾病事件状态记为 \code{1}，并以第一次出现 \code{1}
-的时间作为事件时间。
-
-\item 如果第一次出现状态 \code{1} 的时间等于统一随访起点，
-则认为该受试者在基线时已经患有该疾病。此时疾病事件状态
-仍保留为 \code{1}，但对应的随访时间设为 \code{NA}。
-
-\item 如果该疾病至少有一次非缺失测量，但整个随访期间
-始终未出现状态 \code{1}，则疾病事件状态记为 \code{0}，
-并以该疾病最后一次非缺失测量时间作为删失时间。
-
-\item 如果该疾病在所有随访时间点均为缺失，
-则疾病事件状态和对应的随访时间均设为 \code{NA}。
+首次有完整年月的阳性访谈为事件终点，始终未报告患病时用末次有效回答
+作为删失终点。随访月数等于年差乘 12 加月差。事件时间表示访谈报告时间。
+如果只有缺年月的记录报告患病，无法确定事件时间，该病结局和月数均为 NA。
 }
+\section{旧版兼容}{
 
-随访时间的计算规则为：
-
-\itemize{
-\item 随访期间发生疾病：
-Plrv8jgeKegc3ig9qTCuoKjeh8ZdNLXY-1Plrv8jgeKegc3ig9qTCuoKjeh8ZdNLXY-\code{1}，随访时间为 \code{NA}；
-
-\item 所有疾病状态均缺失：
-疾病事件状态和随访时间均为 \code{NA}。
-}
-
-随访时间的单位为月。每个随访时间变量按照以下方式命名：
-
-Plrv8jgeKegc3ig9qTCuoKjeh8ZdNLXY-1\code{JB_heart_problem} 对应的随访时间变量为
-\code{JB_heart_problem_followup}。
-}
-\section{基线已有疾病的处理}{
-
-基线已有疾病定义为：该疾病第一次出现状态 \code{1} 的时间，
-与该受试者统一随访起点相同。
-
-基线已有疾病者的输出为：
-
-\itemize{
-\item 原疾病变量：\code{1}；
-\item 对应的 \code{*_followup}：\code{NA}。
-}
-
-因此，疾病状态变量表示是否观察到过疾病，而随访时间是否缺失
-可用于识别基线已有疾病者。但需要注意，疾病状态全程缺失者的
-随访时间也为 \code{NA}，其疾病状态变量则同样为 \code{NA}。
-}
-
-\section{缺失值处理}{
-
-ID、随访年份或随访月份缺失的记录不会参与计算，因为无法确定
-受试者或随访时间。
-
-疾病状态缺失的记录不会在计算统一随访起点前被删除，因为统一
-随访起点与具体疾病状态无关。
-
-但是，某疾病状态缺失的随访时间点不会作为该疾病的删失时间。
-无事件者的删失时间仅取该疾病最后一次非缺失测量的时间。
-
-如果受试者某疾病的全部状态均缺失，则该疾病事件状态和随访时间
-均返回 \code{NA}。
-}
-
-\section{年份变量和结果排序}{
-
-每位受试者保留最早有效随访年月对应的
-\code{keep_year_col} 值。
-
-如果最早随访年月存在多条记录，则保留原始数据中位置最靠前
-的记录对应的年份值。
-
-最终结果首先按照 \code{keep_year_col} 排序；当年份相同时，
-按受试者在原始数据中第一次出现的顺序排列。
-}
-
-\section{数据编码要求}{
-
-疾病变量应仅包含 \code{0}、\code{1} 和 \code{NA}。
-其他非缺失值不会被识别为事件，但会被视为一次非缺失测量，
-可能导致不符合预期的事件状态或删失时间。
+未指定 \code{baseline} 时，保留个人首次访谈的调查期列和各病原列、
+\code{_followup} 列。原列表示是否曾报告患病，包含基线患病者。
+基线状态未知也从首次访谈起算。基线患病者月数为 NA，仅基线报告 0 时为
+0 个月。该模式忽略缺年月记录。
 }
 
 \examples{
-\dontrun{
-disease_vars <- c(
-  "JB_heart_problem",
-  "JB_stroke"
+visits <- data.frame(
+  id = c("01", "01", "01"),
+  year = c(2011, 2013, 2015),
+  iyear = c(2012, 2013, 2015),
+  imonth = c(1, 9, 7),
+  stroke = c(NA, 0, 1),
+  heart = c(0, 0, 0)
 )
-
-result <- yyds_new_onset_followup(
-  data = df_long,
-  disease_cols = disease_vars
-)
-
-result <- yyds_new_onset_followup(
-  data = df_long,
-  disease_cols = c(
-    "JB_heart_problem",
-    "JB_stroke",
-    "JB_diabetes"
-  ),
-  id_col = "id",
-  visit_year_col = "iyear",
-  visit_month_col = "imonth",
-  keep_year_col = "year"
-)
-
-# 基线已有疾病者：
-# 疾病状态为 1，但对应的随访时间为 NA
-result |>
-  dplyr::filter(
-    JB_heart_problem == 1,
-    is.na(JB_heart_problem_followup)
-  )
-}
+yyds_new_onset_followup(visits, c("stroke", "heart"), baseline = "first_valid")
+yyds_new_onset_followup(visits, c("stroke", "heart"), baseline = "first_visit")
 
 }
