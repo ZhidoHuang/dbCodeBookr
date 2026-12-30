@@ -613,7 +613,7 @@ yyds_sub_analysis <- function(data = NULL,
 
         has_event <- !is.null(time) || family_type %in% c("binomial", "quasibinomial")
         tab <- tryCatch(
-          yyds_table2(fit_lv, full = TRUE, event = TRUE),
+          yyds_table2(fit_lv, full = TRUE, event = TRUE, time_unit = NULL),
           error = function(e) {
             cat_svy_failure(
               stage = "yyds_table2 提取失败",
@@ -801,7 +801,10 @@ yyds_sub_analysis <- function(data = NULL,
 
         if (is.null(model_fit)) return(data.frame())
 
-        f_table <- tryCatch(yyds_table2(model_fit, full = TRUE), error = function(e) data.frame())
+        f_table <- tryCatch(
+          yyds_table2(model_fit, full = TRUE, time_unit = NULL),
+          error = function(e) data.frame()
+        )
 
         if (rows == 1) f_table[1:1, ] else f_table[2:rows, ]
       }) %>%

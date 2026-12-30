@@ -5,7 +5,15 @@
 \title{Regression Results Table Structured
 回归结果表格化}
 \usage{
-yyds_table2(model, effect_digits = 2, p_digits = 3, full = TRUE, event = TRUE)
+yyds_table2(
+  model,
+  effect_digits = 2,
+  p_digits = 3,
+  full = TRUE,
+  event = TRUE,
+  time_unit = "months",
+  rate_per = 1000
+)
 }
 \arguments{
 \item{model}{A fitted regression model object. Supported types:
@@ -24,26 +32,55 @@ binomial/quasibinomial, poisson/quasipoisson, or gaussian family.
 \item{p_digits}{Number of decimal places for p-values. Default is 3.}
 
 \item{full}{Logical, whether to return full model details (estimate, CI bounds).
-Default is FALSE.}
+Default is TRUE.}
 
-\item{event}{Logical, whether to include event counts for binary outcomes.
-Default is FALSE.}
+\item{event}{Show the \verb{Events, n/N} column (default \code{TRUE}). Setting
+\code{event = FALSE} hides only this column. Cox person-years and rates
+are independent of this setting.}
+
+\item{time_unit}{Unit of the original Cox follow-up times. Choose
+\code{"months"} (default), \code{"days"} or \code{"years"}. Use \code{NULL} to omit both
+person-years and the rate, which requires person-years as its denominator.}
+
+\item{rate_per}{Number of person-years used to express the event rate.
+The default is 1000. Use 10000 for events per 10,000 person-years.
+Set \code{rate_per = NULL} to omit just the rate.}
 }
 \value{
-A tibble with formatted analysis results. The columns depend on model type:
+A data frame with formatted analysis results. The columns depend on model type:
 \itemize{
-\item{Cox models: HR (95\% CI)}
-\item{Logistic regression: OR (95\% CI)}
-\item{Poisson regression: RR (95\% CI)}
-\item{Linear regression: β (95\% CI)}
+\item Cox models report HR (95\% CI).
+\item Logistic models report OR (95\% CI).
+\item Poisson models report RR (95\% CI).
+\item Linear models report β (95\% CI).
 }
-Additional columns are included when full=TRUE or event=TRUE.
+
+Cox models include \verb{Events, n/N}, \code{Person-years} and
+\verb{Events per 1,000 PY} by default. For \code{svycoxph} the last two are
+\verb{Weighted person-years} and \verb{Weighted events per 1,000 PY}.
+The rate label follows \code{rate_per}.
 }
 \description{
 \itemize{
 \item Generates structured regression result tables for various model types.
 \item 为多种回归模型生成结构化结果表格
 }
+}
+\details{
+\code{time_unit} and \code{rate_per} apply only to Cox models.
+For Cox models, counts and person-time use the observations included in
+the fit. Factor levels have separate summaries. Continuous predictors
+show the entire fitted sample. \verb{Events, n/N} always reports observed counts.
+For \code{coxph}, person-years and crude event rates are unweighted.
+For \code{svycoxph}, \code{\link[survey:surveysummary]{survey::svytotal()}} estimates weighted person-years and
+\code{\link[survey:svyratio]{survey::svyratio()}} estimates the crude rate as weighted events divided by
+weighted person-years. Both use the survey design before model rescaling.
+Multiplying all design weights by a constant scales the total person-years
+by that constant and leaves the rate unchanged. Neither rate is adjusted
+for model covariates.
+A year is 12 months or 365.25 days. With start-stop data, N counts
+intervals and follow-up is the sum of stop minus start.
+Rates use unrounded person-years. A zero denominator gives \code{NA}.
 }
 \examples{
 # 示例1: 线性回归模型
@@ -83,21 +120,29 @@ yyds_table2(glm_logit, full = FALSE)
 # 7   female               176/3971    Ref              -        ""
 # 8   male                 291/3858    1.87 (1.52-2.30) <0.001   ***
 
-# 示例3: Cox回归
-\dontrun{
-cox_model <- coxph(Surv(Die_permth_int, Die_mortstat) ~ A_edu2 + A_age,
-                  data = data)
-yyds_table2(cox_model, event = FALSE, effect_digits = 3)
-}
-# 输出:
-# # A tibble: 4 × 7
-#   Variable               HR (95\% CI)      p-value Significance    hr lower upper
-#   <chr>                  <chr>            <chr>    <chr>        <dbl> <dbl> <dbl>
-# 1 A_edu2                 NA               NA       NA           NA    NA    NA
-# 2   Bachelor's degree o… Ref              -        ""            1     1     1
-# 3   High school diploma… 1.682 (1.312-2.… <0.001   ***          1.68  1.31  2.16
-# 4   Some college         1.431 (1.080-1.… 0.013    *            1.43  1.08  1.90
-# 5 A_age                  1.092 (1.084-1.… <0.001   ***          1.09  1.08  1.10
+# 示例3  Cox 回归
+lung <- survival::lung
+cox_model <- survival::coxph(
+  survival::Surv(time, status) ~ factor(sex) + age,
+  data = lung
+)
+yyds_table2(
+  cox_model,
+  full = FALSE,
+  event = TRUE,       # 显示事件数/总人数
+  time_unit = "days", # lung 的原始随访时间以天计，按月记录时可省略
+  rate_per = 1000     # 每 1,000 人年事件数
+)
+yyds_table2(cox_model, time_unit = "days", event = FALSE) # 保留人年和事件率
+yyds_table2(cox_model, time_unit = "days", rate_per = NULL) # 保留人数和人年
+yyds_table2(cox_model, time_unit = NULL) # 仅保留人数列和模型结果
+
+# 加权 Cox 回归。用示例权重演示，事件数和样本量仍为实际观察数。
+lung$w <- rep(c(1, 2, 3), length.out = nrow(lung))
+design <- survey::svydesign(ids = ~1, weights = ~w, data = lung)
+fit <- survey::svycoxph(survival::Surv(time, status) ~ factor(sex) + age,
+                         design = design)
+yyds_table2(fit, full = FALSE, time_unit = "days")
 
 # 示例4: 泊松回归
 \dontrun{

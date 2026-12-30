@@ -16,6 +16,7 @@ Imports:
     cmprsk,
     crayon,
     data.table,
+    dcurves (>= 0.5.0),
     dplyr,
     forestploter,
     ggplot2,
@@ -37,7 +38,8 @@ Imports:
     survey,
     survival,
     tibble,
-    tidyr
+    tidyr,
+    withr
 Suggests:
     hongkong,
     testthat (>= 3.0.0)

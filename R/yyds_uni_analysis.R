@@ -209,7 +209,8 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
         effect_digits = effect_digits,
         p_digits = p_digits,
         full = full,
-        event = event
+        event = event,
+        time_unit = NULL
       )
       dplyr::bind_cols(VARS = var, tab)
     })
@@ -538,7 +539,7 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
 
   # ==================== 多因素结果整理 ====================
   multi_results <- tryCatch({
-    yyds_table2(final_model)
+    yyds_table2(final_model, time_unit = NULL)
   }, error = function(e) {
     cat(paste("yyds_table2 执行失败：", e$message))
     cat("使用 broom::tidy 作为备选方案")
@@ -567,23 +568,16 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
   ph_results <- NULL
   if (model_type == "cox" && ph_test && length(final_vars) > 0) {
     cat("\n\n\n正在进行PH假设检验...")
-    ph_test_obj <- tryCatch({
-      survival::cox.zph(final_model)
+    ph_results <- tryCatch({
+      yyds_ph(final_model, plot = FALSE)$table
     }, error = function(e) {
       cat(paste("\n\nPH检验失败：", e$message))
       return(NULL)
     })
 
-    if (!is.null(ph_test_obj)) {
-      ph_table <- ph_test_obj$table
-      ph_results <- data.frame(
-        Variable = rownames(ph_table),
-        Chisq = sprintf("%.3f", ph_table[, 1]),
-        df = ph_table[, 2],
-        `P-value` = format_pvalue(ph_table[, 3], p_digits),
-        stringsAsFactors = FALSE,
-        check.names = FALSE
-      )
+    if (!is.null(ph_results)) {
+      ph_results$Chisq <- sprintf("%.3f", ph_results$Chisq)
+      ph_results$`P-value` <- format_pvalue(ph_results$`P-value`, p_digits)
       ph_results$Variable[ph_results$Variable == "GLOBAL"] <- "GLOBAL (全局检验)"
     }
   } else if (model_type != "cox" && ph_test) {
