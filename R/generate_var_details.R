@@ -243,6 +243,7 @@ generate_var_details <- function(data, bar_color = "#AE4D4D", show_hist = FALSE,
 .dbcb-var-cycle-table{border-collapse:collapse;width:100%;table-layout:fixed;font-family:Arial,sans-serif;}
 .dbcb-var-cycle-wrap .dbcb-var-cycle-table td.dbcb-var-cycle-cell{min-width:0;padding:2px 2px;border:1px solid #DDDDDD !important;text-align:center;white-space:nowrap;font-family:Arial,sans-serif;font-size:11px;line-height:1.1;font-weight:400;}
 .dbcb-var-cycle-wrap .dbcb-var-cycle-table td.dbcb-var-cycle-cell .dbcb-var-cycle-label{display:block;font-family:Arial,sans-serif;font-size:9px;line-height:1.1;font-weight:400;color:#374151;}
+.dbcb-var-cycle-wrap .dbcb-var-cycle-table td.dbcb-var-cycle-cell[title^='Corona Survey '] .dbcb-var-cycle-label{white-space:normal;overflow-wrap:anywhere;}
 .dbcb-var-cycle-wrap .dbcb-var-cycle-table td.dbcb-var-cycle-cell .dbcb-var-cycle-count{display:block;font-family:Arial,sans-serif;font-size:12px;line-height:1.15;font-weight:600;min-height:16px;color:#1f2933;}
 </style>
 <script>
@@ -800,8 +801,8 @@ generate_var_details <- function(data, bar_color = "#AE4D4D", show_hist = FALSE,
               height_pct <- if (max_count > 0) counts[j] / max_count * 100 else 0
               if (height_pct == 0 && counts[j] > 0) height_pct <- 5
               sprintf(
-                "<div class='hist-bar' style='height: %.1f%%; width: %dpx; margin-right: %dpx;' title='[%.1f, %.1f): %d个'></div>",
-                height_pct, bar_width, bar_margin, breaks[j], breaks[j+1], counts[j]
+                "<div class='hist-bar' style='height: %.1f%%; width: %dpx; margin-right: %dpx;' title='%s%.1f, %.1f]: %d个'></div>",
+                height_pct, bar_width, bar_margin, if (j == 1) "[" else "(", breaks[j], breaks[j+1], counts[j]
               )
             })
 

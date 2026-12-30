@@ -1,3 +1,9 @@
+# Removing columns by assignment keeps the analysis attributes for identical().
+without_columns <- function(x, columns) {
+  x[columns] <- NULL
+  x
+}
+
 test_that("Cox counts, person-years and rates use the same fitted rows", {
   d <- data.frame(
     months = c(1, 7, 9, 12, 14, 18, 19, 24, 90),
@@ -20,17 +26,18 @@ test_that("Cox counts, person-years and rates use the same fitted rows", {
     round(c(NA, 3 / 61, 2 / 43, 5 / 104) * 12000, 2)
   )
   expect_identical(yyds_table2(fit, full = FALSE, event = TRUE, time_unit = "months"), tab)
-  expect_identical(yyds_table2(fit, full = FALSE, event = FALSE), tab[-2])
-  expect_identical(yyds_table2(fit, event = FALSE), yyds_table2(fit)[-2])
-  expect_identical(yyds_table2(fit, full = FALSE, time_unit = NULL), tab[-(3:4)])
-  expect_identical(yyds_table2(fit, full = FALSE, rate_per = NULL), tab[-4])
+  expect_identical(attr(tab, "yyds")$outcome, "died")
+  expect_identical(yyds_table2(fit, full = FALSE, event = FALSE), without_columns(tab, 2))
+  expect_identical(yyds_table2(fit, event = FALSE), without_columns(yyds_table2(fit), 2))
+  expect_identical(yyds_table2(fit, full = FALSE, time_unit = NULL), without_columns(tab, 3:4))
+  expect_identical(yyds_table2(fit, full = FALSE, rate_per = NULL), without_columns(tab, 4))
   expect_identical(
     yyds_table2(fit, full = FALSE, event = FALSE, time_unit = NULL),
-    tab[-(2:4)]
+    without_columns(tab, 2:4)
   )
   expect_identical(
     yyds_table2(fit, full = FALSE, event = FALSE, rate_per = NULL),
-    tab[-c(2, 4)]
+    without_columns(tab, c(2, 4))
   )
 })
 
@@ -52,6 +59,7 @@ test_that("start-stop follow-up uses only time at risk", {
   d$entry <- d$time / 2
   fit <- survival::coxph(survival::Surv(entry, time, status) ~ age, data = d)
   tab <- yyds_table2(fit, time_unit = "days")
+  expect_identical(attr(tab, "yyds")$outcome, "status")
   expect_equal(tab[["Person-years"]], round(sum(d$time - d$entry) / 365.25, 2))
 })
 
@@ -81,9 +89,9 @@ test_that("survey Cox uses the design scale for person-years and rates only", {
   expect_equal(tab[[3]], round(py, 2))
   expect_equal(tab[[4]], round(rates, 2))
   expect_equal(tab$hr[3:4], unname(round(exp(coef(fit)), 2)))
-  expect_identical(yyds_table2(fit, time_unit = "days", event = FALSE), tab[-2])
-  expect_identical(yyds_table2(fit, time_unit = "days", rate_per = NULL), tab[-4])
-  expect_identical(yyds_table2(fit, time_unit = NULL), tab[-(3:4)])
+  expect_identical(yyds_table2(fit, time_unit = "days", event = FALSE), without_columns(tab, 2))
+  expect_identical(yyds_table2(fit, time_unit = "days", rate_per = NULL), without_columns(tab, 4))
+  expect_identical(yyds_table2(fit, time_unit = NULL), without_columns(tab, 3:4))
 
   d$w <- d$w * 7
   scaled_design <- survey::svydesign(ids = ~1, weights = ~w, data = d)
@@ -150,6 +158,6 @@ test_that("non-Cox models keep the existing columns", {
     expect_identical(names(tab)[2], "Events, n/N")
     expect_identical(ncol(tab), 8L)
     expect_identical(yyds_table2(fit, time_unit = NULL), tab)
-    expect_identical(yyds_table2(fit, event = FALSE), tab[-2])
+    expect_identical(yyds_table2(fit, event = FALSE), without_columns(tab, 2))
   }
 })

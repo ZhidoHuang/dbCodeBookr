@@ -14,14 +14,15 @@ recode.num(x)
 Invisibly returns the input vector. Main purpose is side effect of
 generating recode code in RStudio.
 
-返回\code{case_when()}结构的重编码代码。
+不可见地返回原向量。生成的代码插入 RStudio 编辑器或打印到控制台。
 }
 \description{
-\code{recode.chr()} Directly identifies non-numeric items Insert
-\code{case_when()} code in RStudio to help quickly recoding numeric variables.
+\code{recode.num()} identifies non-numeric values and generates conversion
+code. For factors it reads the labels and inserts \code{as.character()}
+before numeric conversion.
 
-\code{recode.chr()}直接识别非数字类目在RStudio中插入\code{case_when()}代码，
-帮助快速重新编码。
+\code{recode.num()} 列出需要重新赋值的非数字类目。因子按标签识别，
+生成的代码先将因子转为字符，避免把内部编号当成原始数值。
 }
 \examples{
 library("dplyr")

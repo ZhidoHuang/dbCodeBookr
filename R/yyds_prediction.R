@@ -171,8 +171,14 @@ yyds_prediction <- function(
   result$predictions <- predictions
   result$sample <- data.frame(row = rows, fold = fold)
   result$validation <- validation
+  info <- list(outcome = outcome, exposure = unname(exposure), base = base_vars,
+               folds = if (validation == "cv") folds)
   result$table$Validation <- validation
-  if (!is.null(result$increment)) result$increment$Validation <- validation
+  attr(result$table, "yyds") <- info
+  if (!is.null(result$increment)) {
+    result$increment$Validation <- validation
+    attr(result$increment, "yyds") <- info
+  }
   if ("dca" %in% metrics) {
     result$dca <- prediction_dca(endpoint, predictions, times, thresholds)
   }

@@ -317,7 +317,7 @@ test_that("generate_var_details supports named histogram bin widths", {
     hist_binwidth = c(age = 2)
   )
 
-  expect_match(details[[1]], "title='\\[20\\.0, 22\\.0\\):")
+  expect_match(details[[1]], "title='\\[20\\.0, 22\\.0\\]:")
   expect_match(details[[2]], "data-hist-mode='linear'")
   expect_error(
     generate_var_details(fixture, hist_binwidth = c(missing = 2)),
@@ -337,10 +337,35 @@ test_that("generate_var_details automatically chooses readable natural histogram
     show_hist = TRUE
   )
 
-  expect_match(details[[1]], "title='\\[50\\.0, 55\\.0\\):")
-  expect_false(grepl("title='\\[50\\.0, 52\\.0\\):", details[[1]]))
+  expect_match(details[[1]], "title='\\[50\\.0, 55\\.0\\]:")
+  expect_false(grepl("title='\\[50\\.0, 52\\.0\\]:", details[[1]]))
   expect_match(details[[1]], "class='hist-label'[^>]*>50</div>")
   expect_false(grepl("class='hist-label'[^>]*>52\\.5</div>", details[[1]]))
+})
+
+test_that("linear histogram labels agree with counts at decimal and negative boundaries", {
+  values <- c(seq(-2, 2, by = 0.25), -2, -1, 0, 1, 2)
+  html <- generate_var_details(
+    data.frame(value = values), show_hist = TRUE, hist_binwidth = 1
+  )[[1]]
+
+  # The first bin includes both endpoints; later bins include only the right.
+  expected <- c("[-2.0, -1.0]: 7个", "(-1.0, 0.0]: 5个",
+                "(0.0, 1.0]: 5个", "(1.0, 2.0]: 5个")
+  titles <- regmatches(html, gregexpr("title='[^']*个'", html))[[1]]
+  expect_equal(titles, paste0("title='", expected, "'"))
+})
+
+test_that("zero-plus-log histogram keeps left-closed boundary counts", {
+  values <- c(0, 1:19, 10, 100)
+  html <- generate_var_details(
+    data.frame(value = values), show_hist = TRUE, hist_mode = "zero_plus_log"
+  )[[1]]
+
+  titles <- regmatches(html, gregexpr("title='[^']* 个'", html))[[1]]
+  expect_equal(titles, c("title='[1, 10): 9 个'", "title='[10, 100): 11 个'",
+                         "title='[100, 1,000): 1 个'"))
+  expect_match(html, "data-hist-accounted='22'", fixed = TRUE)
 })
 
 test_that("generate_var_details supports named zero-plus-log histograms", {
@@ -415,4 +440,14 @@ test_that("generate_var_details separates negative, zero, and positive values", 
   expect_match(signed_html, "0 值")
   expect_match(signed_html, "&gt;0的分布")
   expect_match(signed_html, "范围 -1,000,000 ~ -1")
+})
+
+test_that("SHARE Corona labels can wrap inside the period card", {
+  periods <- c(paste("Wave", 1:9), "Corona Survey 1", "Corona Survey 2")
+  fixture <- data.frame(year = periods, event = rep(1, length(periods)))
+  cards <- generate_var_details(fixture, show_cycle_heatmap = TRUE,
+                               cycle_col = "year", cycle_order = periods)
+  expect_match(cards[[2]], "[title^='Corona Survey '] .dbcb-var-cycle-label{white-space:normal;", fixed = TRUE)
+  expect_match(cards[[2]], "title='Corona Survey 1: 1'", fixed = TRUE)
+  expect_match(cards[[2]], "title='Corona Survey 2: 1'", fixed = TRUE)
 })

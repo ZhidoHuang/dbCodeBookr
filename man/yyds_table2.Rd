@@ -81,6 +81,9 @@ for model covariates.
 A year is 12 months or 365.25 days. With start-stop data, N counts
 intervals and follow-up is the sum of stop minus start.
 Rates use unrounded person-years. A zero denominator gives \code{NA}.
+Cox intervals use the fitted model's standard errors, including robust
+errors when present. Linear models (\code{lm}) use t intervals. Interaction
+coefficients retain their model names. Significance uses unrounded P values.
 }
 \examples{
 # 示例1: 线性回归模型

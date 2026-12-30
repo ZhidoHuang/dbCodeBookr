@@ -30,7 +30,8 @@ yyds_cut(
 
 \item{suffix}{新生成的变量名称的后缀，默认为 "q"（如变量 \code{age} 切割后生成变量 \code{ageq}）。}
 
-\item{right}{是否将区间右端点包含在内，默认为 \code{TRUE}，即(a,b]。}
+\item{right}{默认为 \code{TRUE}，截点归入较低一组。例如 \code{value = 60} 分为 ≤60 和 >60。
+设为 \code{FALSE} 时截点归入较高一组，分为 <60 和 ≥60。}
 
 \item{verbose}{是否在控制台输出详细信息，默认为 \code{TRUE}。}
 
@@ -52,6 +53,8 @@ design 对象。新变量名为原变量名加上 \code{suffix} 后缀。
 使用 \code{data} 时，\code{probs} 和 \code{ncut} 的断点由普通 \code{quantile()} 计算；
 使用 \code{design} 时，断点由 \code{survey::svyquantile()} 计算，会纳入抽样权重及
 design 的复杂抽样结构。\code{value} 是用户指定的固定断点，不进行加权计算。
+分位点重合时不拆分相同取值。分组失败会警告并跳过该变量。
+若同名结果列已存在，分组失败会停止调用，避免把旧列当作新结果。
 }
 \examples{
 \dontrun{

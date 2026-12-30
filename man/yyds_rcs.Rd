@@ -16,7 +16,8 @@ yyds_rcs(
 )
 }
 \arguments{
-\item{fit}{模型对象，支持 \code{rms} 包中的 \code{cph}、\code{lrm} 和 \code{ols}。}
+\item{fit}{含一个 \code{rcs()} 暴露项的 \code{rms} 模型，支持 \code{cph}、\code{lrm} 和 \code{ols}。
+暴露项可放在协变量之前或之后。}
 
 \item{ref_zero}{逻辑值。是否设置参考点并计算相对效应（默认 \code{TRUE}）。
 \itemize{

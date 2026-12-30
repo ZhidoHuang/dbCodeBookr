@@ -43,6 +43,9 @@
 #' A year is 12 months or 365.25 days. With start-stop data, N counts
 #' intervals and follow-up is the sum of stop minus start.
 #' Rates use unrounded person-years. A zero denominator gives `NA`.
+#' Cox intervals use the fitted model's standard errors, including robust
+#' errors when present. Linear models (`lm`) use t intervals. Interaction
+#' coefficients retain their model names. Significance uses unrounded P values.
 #'
 #' @return A data frame with formatted analysis results. The columns depend on model type:
 #' - Cox models report HR (95% CI).
@@ -198,7 +201,8 @@ yyds_table2 <- function(model,
     Effect = numeric(),
     Lower_CI = numeric(),
     Upper_CI = numeric(),
-    p_value = character(),
+    p_value = numeric(),
+    reference = logical(),
     stringsAsFactors = FALSE
   )
 
@@ -209,13 +213,9 @@ yyds_table2 <- function(model,
   if (show_summary) {
     status <- NULL
     if (model_type %in% c("cox", "svycox")) {
-      status <- surv_obj[, "status"]
+      status <- fitted_event_status(surv_obj)
     } else if (model_type == "logit") {
-      status <- if (is.factor(response_var)) {
-        response_var != levels(response_var)[1]
-      } else {
-        response_var
-      }
+      status <- fitted_event_status(response_var)
     }
     if (show_py) {
       time_unit <- match.arg(time_unit, c("months", "days", "years"))
@@ -280,177 +280,91 @@ yyds_table2 <- function(model,
     result[names(totals)] <- totals[0, , drop = FALSE]
   }
 
-  z <- qnorm(0.975)  # 95% CI的z值
-  terms_info <- attr(model$terms, "dataClasses")[-1]
-  vars_in_model <- names(terms_info)
-  vars_in_model <- vars_in_model[!vars_in_model %in% c("(weights)", "(offset)")]
-
+  # 3. 先按模型系数取值，再按变量整理展示行。
   model_summary <- NULL
-  invisible(capture.output(model_summary <- summary(model)))
-  coef_table <- as.data.frame(model_summary$coefficients,
-                              stringsAsFactors = FALSE,
-                              check.names = FALSE)
-
-  pick_coef_col <- function(candidates) {
-    matched <- intersect(candidates, names(coef_table))
-    if (length(matched) > 0) matched[1] else NA_character_
+  invisible(utils::capture.output(model_summary <- summary(model)))
+  coefs <- model_summary$coefficients
+  is_cox <- model_type %in% c("cox", "svycox")
+  se_col <- if (is_cox) {
+    if ("robust se" %in% colnames(coefs)) "robust se" else "se(coef)"
+  } else {
+    "Std. Error"
   }
-
-  get_coef_info <- function(coef_name) {
-    if (!coef_name %in% rownames(coef_table)) {
-      return(NULL)
-    }
-
-    coef_summary <- coef_table[coef_name, , drop = FALSE]
-
-    if (model_type %in% c("cox", "svycox")) {
-      estimate_col <- "coef"
-      se_col <- if (model_type == "svycox" && "robust se" %in% names(coef_table)) {
-        "robust se"
-      } else {
-        "se(coef)"
-      }
-      p_col <- pick_coef_col(c("Pr(>|z|)", "Pr(>|t|)", "p"))
-    } else {
-      estimate_col <- "Estimate"
-      se_col <- "Std. Error"
-      p_col <- pick_coef_col(c("Pr(>|z|)", "Pr(>|t|)", "p"))
-    }
-
-    needed_cols <- c(estimate_col, se_col, p_col)
-    if (any(is.na(needed_cols)) || !all(needed_cols %in% names(coef_table))) {
-      return(NULL)
-    }
-
-    list(
-      estimate = as.numeric(coef_summary[[estimate_col]]),
-      se = as.numeric(coef_summary[[se_col]]),
-      p_val = as.numeric(coef_summary[[p_col]])
+  p_col <- intersect(c("Pr(>|z|)", "Pr(>|t|)", "p"), colnames(coefs))[1L]
+  critical <- if (inherits(model, "lm") && !inherits(model, "glm")) {
+    stats::qt(0.975, stats::df.residual(model))
+  } else {
+    stats::qnorm(0.975)
+  }
+  coefficient_row <- function(term, label = term) {
+    estimate <- coefs[term, if (is_cox) "coef" else "Estimate"]
+    margin <- critical * coefs[term, se_col]
+    values <- c(estimate, estimate - margin, estimate + margin)
+    if (model_type != "linear") values <- exp(values)
+    values <- round(values, effect_digits)
+    data.frame(
+      Variable = label, Effect = values[1L], Lower_CI = values[2L],
+      Upper_CI = values[3L], p_value = coefs[term, p_col], reference = FALSE
     )
   }
 
-  # 3. 处理每个变量 -----------------------------------------------------
-  for (var in vars_in_model) {
-    # 处理字符型变量 -> 因子
-    if (is.character(original_data[[var]])) {
-      original_data[[var]] <- factor(original_data[[var]])
+  remaining <- setdiff(rownames(coefs), "(Intercept)")
+  main_terms <- intersect(attr(model$terms, "term.labels"), names(original_data))
+  for (var in main_terms) {
+    x <- original_data[[var]]
+    if (is.character(x)) {
+      lv <- model$xlevels[[var]]
+      x <- if (is.null(lv)) factor(x) else factor(x, levels = lv)
     }
 
-    # 处理因子变量
-    if (is.factor(original_data[[var]])) {
-      levels <- levels(original_data[[var]])
-      if (show_summary) by_level <- event_summary(original_data[[var]])
-
-      # 添加变量名行
-      var_row <- data.frame(
-        Variable = var,
-        Effect = NA, Lower_CI = NA, Upper_CI = NA, p_value = NA,
-        stringsAsFactors = FALSE
+    if (is.factor(x)) {
+      lv <- levels(x)
+      terms <- paste0(var, lv[-1L])
+      # 仅处理有明确参照水平的虚拟变量。其他对比保留原系数名。
+      if (!any(terms %in% remaining) || paste0(var, lv[1L]) %in% remaining) next
+      if (show_summary) by_level <- event_summary(x)
+      ref <- if (model_type == "linear") 0 else 1
+      rows <- data.frame(
+        Variable = c(var, paste0("  ", lv[1L])),
+        Effect = c(NA, ref), Lower_CI = c(NA, ref), Upper_CI = c(NA, ref),
+        p_value = NA_real_, reference = c(FALSE, TRUE)
       )
-      if (show_summary) var_row[names(totals)] <- NA
-      result <- rbind(result, var_row)
-
-      # 添加参考水平行（关键修改点：线性模型填充0，其他填充1）
-      ref_value <- if (model_type == "linear") 0 else 1
-      ref_row <- data.frame(
-        Variable = paste0("  ", levels[1]),
-        Effect = ref_value,
-        Lower_CI = ref_value,
-        Upper_CI = ref_value,
-        p_value = "-",
-        stringsAsFactors = FALSE
-      )
-      if (show_summary) ref_row[names(totals)] <- by_level[1, , drop = FALSE]
-      result <- rbind(result, ref_row)
-
-      # 添加其他水平行
-      for (i in seq_along(levels[-1])) {
-        lvl <- levels[-1][i]
-        coef_name <- paste0(var, lvl)
-
-        coef_info <- get_coef_info(coef_name)
-        coef_available <- !is.null(coef_info)
-
-        if (coef_available) {
-          estimate <- coef_info$estimate
-          se <- coef_info$se
-          p_val <- coef_info$p_val
-
-          # 计算效应量和CI
-          if (model_type %in% c("cox", "svycox", "logit", "poisson")) {
-            effect <- exp(estimate)
-            lower <- exp(estimate - z * se)
-            upper <- exp(estimate + z * se)
-          } else {
-            effect <- estimate
-            lower <- estimate - z * se
-            upper <- estimate + z * se
-          }
-
-          new_row <- data.frame(
-            Variable = paste0("  ", lvl),
-            Effect = round(effect, effect_digits),
-            Lower_CI = round(lower, effect_digits),
-            Upper_CI = round(upper, effect_digits),
-            p_value = p_val,
-            stringsAsFactors = FALSE
-          )
-          if (show_summary) new_row[names(totals)] <- by_level[i + 1L, , drop = FALSE]
-          result <- rbind(result, new_row)
-        }
+      if (show_summary) rows[names(totals)] <- by_level[c(NA_integer_, 1L), , drop = FALSE]
+      for (i in seq_along(terms)) {
+        term <- terms[i]
+        if (!term %in% remaining) next
+        row <- coefficient_row(term, paste0("  ", lv[i + 1L]))
+        if (show_summary) row[names(totals)] <- by_level[i + 1L, , drop = FALSE]
+        rows <- rbind(rows, row)
       }
-    } else {
-      # 处理连续变量
-      coef_info <- get_coef_info(var)
-      if (is.null(coef_info)) {
-        next
-      }
-      estimate <- coef_info$estimate
-      se <- coef_info$se
-      p_val <- coef_info$p_val
-
-      # 计算效应量和CI
-      if (model_type %in% c("cox", "svycox", "logit", "poisson")) {
-        effect <- exp(estimate)
-        lower <- exp(estimate - z * se)
-        upper <- exp(estimate + z * se)
-      } else {
-        effect <- estimate
-        lower <- estimate - z * se
-        upper <- estimate + z * se
-      }
-
-      new_row <- data.frame(
-        Variable = var,
-        Effect = round(effect, effect_digits),
-        Lower_CI = round(lower, effect_digits),
-        Upper_CI = round(upper, effect_digits),
-        p_value = p_val,
-        stringsAsFactors = FALSE
-      )
-      if (show_summary) new_row[names(totals)] <- totals
-      result <- rbind(result, new_row)
+      result <- rbind(result, rows)
+      remaining <- setdiff(remaining, terms)
+    } else if (var %in% remaining) {
+      row <- coefficient_row(var)
+      if (show_summary) row[names(totals)] <- totals
+      result <- rbind(result, row)
+      remaining <- setdiff(remaining, var)
     }
   }
+  # 交互项、逻辑项及多列变换的系数名与原始列名不同。
+  for (term in remaining) {
+    row <- coefficient_row(term)
+    if (show_summary) row[names(totals)] <- totals
+    result <- rbind(result, row)
+  }
 
-  # 4. 添加显著性星号 ---------------------------------------------------
+  # 4. 显著性按原始 P 值判断，最后才按指定位数显示。
+  p <- result$p_value
+  result$Significance <- ifelse(p < 0.001, "***",
+                                ifelse(p < 0.01, "**", ifelse(p < 0.05, "*", "")))
+  result$p_value <- sprintf(paste0("%.", p_digits, "f"), p)
+  result$p_value[is.na(p)] <- NA_character_
+  result$p_value[!is.na(p) & as.numeric(result$p_value) == 0] <- paste0("<", 10^(-p_digits))
+  result$p_value[result$reference] <- "-"
 
-
-  result$p_value <- ifelse(result$p_value == "-", "-",
-                           sprintf(paste0("%.", p_digits, "f"), suppressWarnings(as.numeric(result$p_value))))
-  result$p_num <- suppressWarnings(as.numeric(result$p_value))
-  result$Significance <- ifelse(result$p_num < 0.001, "***",
-                                ifelse(result$p_num < 0.01, "**",
-                                       ifelse(result$p_num < 0.05, "*", ""))
-  )
-  result$p_value2 <- ifelse(result$p_num==0,
-                            paste0("<", 10^(-p_digits)),
-                            result$p_value)
-  result$p_value <- coalesce(result$p_value2, result$p_value)
-
-  # 5. 格式化输出列（动态判断参考组）-------------------------------------
+  # 5. 格式化输出列
   effect_format <- paste0("%.", effect_digits, "f")
-  is_ref <- !is.na(result$p_value) & result$p_value == "-"
+  is_ref <- result$reference
 
   result$Effect_CI <- ifelse(
     is.na(result$Effect), NA,
@@ -488,5 +402,26 @@ yyds_table2 <- function(model,
   col_names <- col_names[!sapply(col_names, is.null)]
   names(final_result) <- col_names
   row.names(final_result) <- NULL
+  # Capture the response, not the follow-up time. A multivariable formula
+  # alone does not distinguish the exposure from the adjustment variables.
+  f <- stats::formula(model)
+  response <- f[[2L]]
+  if (model_type %in% c("cox", "svycox") && is.call(response) &&
+      identical(utils::tail(as.character(response[[1L]]), 1L), "Surv")) {
+    args <- match.call(survival::Surv, response)
+    response <- if (is.null(args$event)) args$time2 else args$event
+  }
+  attr(final_result, "yyds") <- list(
+    outcome = if (is.name(response)) as.character(response),
+    exposure = if (is.name(f[[3L]])) as.character(f[[3L]]),
+    weighted = inherits(model, c("svyglm", "svycoxph"))
+  )
   return(final_result)
+}
+
+# Surv 已把原始状态码转换为事件指示值。二项模型以首个因子水平为参照。
+fitted_event_status <- function(response) {
+  if (inherits(response, "Surv")) return(response[, "status"])
+  if (is.factor(response)) return(response != levels(response)[1L])
+  response
 }

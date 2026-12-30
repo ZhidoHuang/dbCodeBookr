@@ -93,17 +93,18 @@ recode.chr <- function(x) {
 #' @name recode.num
 #'
 #' @description
-#' \code{recode.chr()} Directly identifies non-numeric items Insert
-#' \code{case_when()} code in RStudio to help quickly recoding numeric variables.
+#' \code{recode.num()} identifies non-numeric values and generates conversion
+#' code. For factors it reads the labels and inserts \code{as.character()}
+#' before numeric conversion.
 #'
-#' \code{recode.chr()}直接识别非数字类目在RStudio中插入\code{case_when()}代码，
-#' 帮助快速重新编码。
+#' \code{recode.num()} 列出需要重新赋值的非数字类目。因子按标签识别，
+#' 生成的代码先将因子转为字符，避免把内部编号当成原始数值。
 #'
 #' @param x A vector to be converted to numeric
 #' @return Invisibly returns the input vector. Main purpose is side effect of
 #'   generating recode code in RStudio.
 #'
-#'   返回\code{case_when()}结构的重编码代码。
+#'   不可见地返回原向量。生成的代码插入 RStudio 编辑器或打印到控制台。
 #' @export recode.num
 #' @importFrom rstudioapi isAvailable getActiveDocumentContext modifyRange
 #' @importFrom dplyr case_when
@@ -140,40 +141,25 @@ recode.num <- function(x) {
     return(invisible(x))
   }
 
-  # 检查是否可以全部转换为数值
-  can_convert <- !any(is.na(suppressWarnings(as.numeric(x[!is.na(x)]))))
+  # 识别类目和执行生成的代码时都使用因子标签，保留原向量供返回。
+  code <- paste0("# recode.num(", var_name, ")\n")
+  values <- x
+  if (is.factor(x)) {
+    values <- as.character(x)
+    code <- paste0(code, var_name, " <- as.character(", var_name, ")\n")
+  }
+  non_numeric <- !is.na(values) & is.na(suppressWarnings(as.numeric(values)))
+  unique_values <- unique(values[non_numeric])
 
   # 情况2：可以全部转换为数值
-  if (can_convert) {
-    code <- paste0("# recode.num(", var_name, ")\n", var_name, " <- as.numeric(", var_name, ")")
-
-    if (rstudioapi::isAvailable()) {
-      context <- rstudioapi::getActiveDocumentContext()
-      target_lines <- which(trimws(context$contents) == paste0("recode.num(", var_name, ")"))
-      if (length(target_lines) > 0) {
-        rstudioapi::modifyRange(
-          rstudioapi::document_range(
-            rstudioapi::document_position(target_lines[1], 1),
-            rstudioapi::document_position(target_lines[1], Inf)
-          ),
-          code
-        )
-      }
-    } else {
-      cat(code, "\n")
-    }
-
-    message(var_name, " 完全由数值组成，无需编码，已生成转换代码")
-    return(invisible(x))
+  if (length(unique_values) == 0L) {
+    code <- paste0(code, var_name, " <- as.numeric(", var_name, ")")
+  } else {
+    # 情况3：需要编码非数值项
+    code <- paste0(code, var_name, " <- case_when(\n")
+    code <- paste0(code, paste0("  ", var_name, " == \"", unique_values, "\" ~ \"", unique_values, "\",", collapse = "\n"), "\n")
+    code <- paste0(code, "  TRUE ~ ", var_name, "\n) %>% as.numeric()")
   }
-
-  # 情况3：需要编码非数值项
-  unique_values <- unique(x[is.na(suppressWarnings(as.numeric(x))) & !is.na(x)])
-  if (length(unique_values) == 0) return(invisible(x))
-
-  code <- paste0("# recode.num(", var_name, ")\n", var_name, " <- case_when(\n")
-  code <- paste0(code, paste0("  ", var_name, " == \"", unique_values, "\" ~ \"", unique_values, "\",", collapse = "\n"), "\n")
-  code <- paste0(code, "  TRUE ~ ", var_name, "\n) %>% as.numeric()")
 
   if (rstudioapi::isAvailable()) {
     context <- rstudioapi::getActiveDocumentContext()
@@ -191,5 +177,8 @@ recode.num <- function(x) {
     cat(code, "\n")
   }
 
+  if (length(unique_values) == 0L) {
+    message(var_name, " 完全由数值组成，无需编码，已生成转换代码")
+  }
   invisible(x)
 }

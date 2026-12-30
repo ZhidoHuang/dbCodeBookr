@@ -22,7 +22,7 @@
 #'   指定后自动切换为 Cox 比例风险模型。
 #' @param family GLM 的分布族，默认 binomial（logistic 回归）。
 #'   可指定 gaussian（线性回归）、poisson（Poisson 回归）等，
-#'   该参数将直接传递给 glm()。Cox 模型时自动忽略。
+#'   `binomial` 和 `binomial()` 均可使用。Cox 模型忽略此参数。
 #'
 #' @return 不可见返回一个列表（invisible list），包含以下元素：
 #'   \item{model_type}{模型类型，"glm" 或 "coxph"}。
@@ -33,14 +33,15 @@
 #'   \item{removed_covariates}{被删除的候选变量向量}。
 #'   \item{removal_log}{数据框，记录每一步删除的变量名及效应变化百分比}。
 #'   \item{final_model}{最终模型的拟合对象（glm 或 coxph）}。
-#'   \item{exposure_coef}{暴露的对数效应系数（log-OR 或 log-HR）}。
+#'   \item{exposure_coef}{暴露的原始回归系数}。
 #'   \item{exposure_effect}{暴露的效应估计值（OR/HR/系数），
 #'     logistic/Cox 模型返回 OR/HR，其他 GLM 返回系数本身}。
 #'
 #' @details
 #' **方法说明**
 #'
-#' 1. 从全模型（强制变量 + 全部候选混杂）开始。
+#' 1. 按暴露、结局、随访时间、强制变量和全部候选变量选取完整记录。
+#'    全模型、每次删减模型及最终模型均使用这批记录。
 #' 2. 每次尝试删除一个候选变量，计算暴露系数相对全模型的百分比变化。
 #' 3. 选出变化最小的变量：若变化 < 阈值，永久删除该变量并更新全模型；若变化 ≥ 阈值，停止迭代。
 #' 4. 重复步骤 2-3 直至不能再删除。
@@ -92,15 +93,16 @@ yyds_CIE <- function(data, exposure, outcome, forced_vars, candidate_vars,
                      family = binomial) {
   model_type <- if (!is.null(time_var)) "coxph" else "glm"
 
+  # 比较系数时固定样本，避免删去变量后又纳入原先缺失的记录。
+  vars <- unique(c(exposure, outcome, time_var, forced_vars, candidate_vars))
+  data <- data[stats::complete.cases(data[, vars, drop = FALSE]), , drop = FALSE]
+
   fit_model <- function(covars) {
-    rhs <- paste(exposure, "+", paste(forced_vars, collapse = " + "))
-    if (length(covars) > 0) {
-      rhs <- paste(rhs, "+", paste(covars, collapse = " + "))
-    }
+    rhs <- paste(c(exposure, forced_vars, covars), collapse = " + ")
 
     if (model_type == "coxph") {
       f <- as.formula(paste0("Surv(", time_var, ", ", outcome, ") ~ ", rhs))
-      model <- coxph(f, data = data)
+      model <- coxph(f, data = data, model = TRUE)
     } else {
       f <- as.formula(paste(outcome, "~", rhs))
       model <- glm(f, data = data, family = family)
@@ -119,6 +121,10 @@ yyds_CIE <- function(data, exposure, outcome, forced_vars, candidate_vars,
   }
 
   current_covars <- candidate_vars
+  full_result <- fit_model(current_covars)
+  fam <- if (model_type == "glm") stats::family(full_result$model)
+  logistic <- !is.null(fam) && fam$family %in% c("binomial", "quasibinomial") &&
+    fam$link == "logit"
   step_log <- data.frame(step = integer(),
                          removed = character(),
                          pct_change = numeric(),
@@ -127,7 +133,7 @@ yyds_CIE <- function(data, exposure, outcome, forced_vars, candidate_vars,
   cat("========================================\n")
   cat("Backward CIE (Change-in-Estimate)\n")
   cat("Model type:", model_type, "\n")
-  if (model_type == "glm") cat("Family:", deparse(substitute(family)), "\n")
+  if (model_type == "glm") cat("Family:", fam$family, "\n")
   cat("Threshold:", threshold, "%\n")
   cat("Exposure:", exposure, "\n")
   cat("Forced vars:", paste(forced_vars, collapse = ", "), "\n")
@@ -141,7 +147,6 @@ yyds_CIE <- function(data, exposure, outcome, forced_vars, candidate_vars,
       break
     }
 
-    full_result <- fit_model(current_covars)
     beta_full <- full_result$beta
 
     changes <- vapply(current_covars, function(var) {
@@ -163,15 +168,16 @@ yyds_CIE <- function(data, exposure, outcome, forced_vars, candidate_vars,
                                    pct_change = min_change,
                                    stringsAsFactors = FALSE))
       current_covars <- setdiff(current_covars, min_var)
+      full_result <- fit_model(current_covars)
     } else {
       cat("----------------------------------------\n")
-      cat(sprintf("Stop: smallest change (%.2f%%) >= threshold (%d%%)\n",
+      cat(sprintf("Stop: smallest change (%.2f%%) >= threshold (%g%%)\n",
                   min_change, threshold))
       break
     }
   }
 
-  final_result <- fit_model(current_covars)
+  final_result <- full_result
   final_all <- c(forced_vars, current_covars)
 
   cat("\n========================================\n")
@@ -186,7 +192,7 @@ yyds_CIE <- function(data, exposure, outcome, forced_vars, candidate_vars,
 
   invisible(list(
     model_type = model_type,
-    family = if (model_type == "glm") deparse(substitute(family)) else NULL,
+    family = fam$family,
     forced_vars = forced_vars,
     final_candidate_vars = current_covars,
     final_covariates = final_all,
@@ -194,9 +200,7 @@ yyds_CIE <- function(data, exposure, outcome, forced_vars, candidate_vars,
     removal_log = step_log,
     final_model = final_result$model,
     exposure_coef = final_result$beta,
-    exposure_effect = if (model_type == "coxph") {
-      exp(final_result$beta)
-    } else if (deparse(substitute(family)) %in% c("binomial", "quasibinomial")) {
+    exposure_effect = if (model_type == "coxph" || logistic) {
       exp(final_result$beta)
     } else {
       final_result$beta

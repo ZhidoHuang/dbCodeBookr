@@ -18,7 +18,7 @@
 #'   |---------|---------------------------------------------------------------|
 #'   | `category` | 一级分类（将生成 *details* 折叠块） |
 #'   | `Variable` | 变量名（将生成锚点 `#var-<Variable>`） |
-#'   | 年份列    | **以&nbsp;4 位数字**或 **`Year` / `Wave`** 开头的列（如`2019`,  `Year2019`, `Wave_1`） (= 年度频数 / 统计量) |
+#'   | 年份列    | **以&nbsp;4 位数字**或 **`Year` / `Wave`** 开头的列（如`2019`,  `Year2019`, `Wave_1`），以及 `Corona Survey 1`、`Corona Survey 2` (= 年度频数 / 统计量) |
 #'   | 其他列    | 视为 *辅助信息*，会显示在热力图左侧 |
 #'
 #' * **`meta_df`**
@@ -95,10 +95,15 @@ generate_html_definition_long <- function(heat_df, meta_df, file = NULL,
 
   ## ---- helpers -----------------------------------------------------------
   esc  <- function(x) htmltools::htmlEscape(x, attribute = FALSE)
-  slug <- function(x) gsub("[^A-Za-z0-9_-]", "-", x)      # safe-id helper
+  category_names <- names(split(heat_df, heat_df$category))
+  category_ids <- setNames(
+    make.unique(gsub("[^A-Za-z0-9_-]", "-", category_names), sep = "-"),
+    category_names
+  )
+  slug <- function(x) unname(category_ids[x])
 
   ## ---- identify column groups -------------------------------------------
-  year_cols <- grep("^(\\d{4}|Year|Wave)", names(heat_df), value = TRUE)   # 年份列：名称以4位数字起头
+  year_cols <- grep("^(\\d{4}|Year|Wave|Corona Survey [12]$)", names(heat_df), value = TRUE)
   aux_cols  <- setdiff(names(heat_df),
                        c("category", "Variable", year_cols))   # 其余即辅助信息列
 

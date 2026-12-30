@@ -7,7 +7,8 @@
 #' - `lrm`: Logistic 回归模型
 #' - `ols`: 线性回归模型
 #'
-#' @param fit 模型对象，支持 `rms` 包中的 `cph`、`lrm` 和 `ols`。
+#' @param fit 含一个 `rcs()` 暴露项的 `rms` 模型，支持 `cph`、`lrm` 和 `ols`。
+#'   暴露项可放在协变量之前或之后。
 #' @param ref_zero 逻辑值。是否设置参考点并计算相对效应（默认 `TRUE`）。
 #'   - **Cox 模型**：若 `TRUE`，则 `fun = exp`，输出 “Hazard Ratio (vs Ref)”。
 #'   - **Logistic 模型**：若 `TRUE`，则 `fun = exp` 输出 “Odds Ratio (vs Ref)”；否则 `plogis` 输出概率。
@@ -68,15 +69,20 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
   }
 
   # 2. 提取变量和数据 -------------------------------------------------------
-  fit_formula <- formula(fit)
-  vars <- all.vars(fit_formula)
+  fit_formula <- stats::formula(fit)
   data <- eval(fit$call$data, envir = parent.frame())
-  data <- data[, vars]
-  data <- na.omit(data)
+  vars <- intersect(all.vars(fit_formula), names(data))
+  data <- na.omit(data[, vars, drop = FALSE])
 
-  # 3. 提取RCS变量名 -------------------------------------------------------
-  formula_text <- paste(fit_formula, collapse = "")
-  xvar <- gsub(".*rcs\\(([^,]+),?.*\\).*", "\\1", formula_text)
+  # 3. 用拟合模型记录的变量名定位样条项，与公式顺序无关。
+  xvar <- fit$Design$name[fit$Design$assume == "rcspline"]
+  if (length(xvar) != 1L) stop("请在模型中指定一个 rcs() 暴露项。")
+  terms_used <- as.list(attr(stats::terms(fit), "variables"))[-1L]
+  spline <- Filter(function(term) {
+    is.call(term) && identical(utils::tail(as.character(term[[1L]]), 1L), "rcs") &&
+      identical(term[[2L]], as.name(xvar))
+  }, terms_used)
+  if (length(spline) != 1L) stop("无法定位 rcs() 暴露项。")
 
   if (model_type == "cph") {
     O <- vars[2]
@@ -92,7 +98,7 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
   }
 
   # 4. 打印基础信息 --------------------------------------------------------
-  dual_cat(paste0(blurred("\n------------------------------------------")," 基础信息 \n"))
+  dual_cat(paste0(crayon::blurred("\n------------------------------------------")," 基础信息 \n"))
   dual_cat(blue("Model type  :", model_type, "\n"))
   dual_cat("Sample size :", nrow(data), "\n")
   dual_cat("Outcome     :", O, "\n")
@@ -112,34 +118,23 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
   } else {
     dual_cat(red("参考点       :无 \n"))
   }
-  options(datadist = dd)
+  previous <- options(datadist = dd)
+  on.exit(options(previous), add = TRUE)
 
-  # 6. 提取因变量和协变量 ---------------------------------------------------
-  if (model_type == "cph") {
-    outcome <- vars[1:2]
-  } else {
-    outcome <- vars[1]
-  }
-  all_covars <- vars
-  covars <- setdiff(all_covars, outcome)
-  other_covars <- setdiff(covars, xvar)
+  # 仅在 rcs(x) 未指定结点时比较不同结点数，保留原公式的其他项。
+  has_knot <- length(spline[[1L]]) > 2L
 
-  # 7. Knots选择逻辑 -------------------------------------------------------
-  has_knot <- grepl("rcs\\([^,]+,\\s*\\d+\\)", formula_text)
-
-  dual_cat(paste0(blurred("------------------------------------------")," Knots选择 \n"))
+  dual_cat(paste0(crayon::blurred("------------------------------------------")," Knots选择 \n"))
   if (!has_knot) {
+    set_knots <- function(term, k) {
+      if (identical(term, spline[[1L]])) term[[3L]] <- k
+      else if (is.call(term)) term <- as.call(lapply(term, set_knots, k = k))
+      term
+    }
     fits <- lapply(3:7, function(k) {
-      formula_rcs <- as.formula(
-        paste0(
-          if (model_type == "cph") {
-            paste0("Surv(", outcome[1], ", ", outcome[2], ") ~ rcs(", xvar, ", ", k, ")")
-          } else {
-            paste0(outcome, " ~ rcs(", xvar, ", ", k, ")")
-          },
-          if (length(other_covars) > 0) paste0(" + ", paste(other_covars, collapse = " + ")) else ""
-        )
-      )
+      formula_rcs <- stats::as.formula(call("~", fit_formula[[2L]], fit_formula[[3L]]),
+                                       env = environment(fit_formula))
+      formula_rcs[[3L]] <- set_knots(formula_rcs[[3L]], k)
 
       switch(model_type,
              "cph" = cph(formula_rcs, data = data, x = TRUE, y = TRUE, surv = TRUE),
@@ -168,10 +163,18 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
   }
 
   # 8. anova 得到 p 值 ------------------------------------------------------
-  dual_cat(paste0(blurred("------------------------------------------")," P值结果 \n"))
-  aov <- anova(fit_rcs)
-  p_overall <- aov[1, "P"]
-  p_nonlinear <- aov[2, "P"]
+  dual_cat(paste0(crayon::blurred("------------------------------------------")," P值结果 \n"))
+  aov <- stats::anova(fit_rcs)
+  tests <- attr(aov, "vinfo")
+  exposure_p <- function(type) {
+    hit <- vapply(tests, function(test) {
+      identical(test$name, xvar) && test$type %in% type
+    }, logical(1))
+    if (sum(hit) != 1L) stop("无法唯一定位 ", xvar, " 的 ", type[1L], " 检验。")
+    unname(aov[hit, "P"])
+  }
+  p_overall <- exposure_p(c("main effect", "combined effect"))
+  p_nonlinear <- exposure_p("nonlinear")
   dual_cat(sprintf("P_overall    = %.4g\n", p_overall))
   dual_cat(sprintf("P_nonlinear  = %.4g\n", p_nonlinear))
 
@@ -202,7 +205,7 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
   max_x <- p[[xvar]][max_yhat]
 
   # 11. 拐点检测逻辑 -------------------------------------------------------
-  dual_cat(paste0(blurred("------------------------------------------")," 拐点观察 \n"))
+  dual_cat(paste0(crayon::blurred("------------------------------------------")," 拐点观察 \n"))
   # 如果最小值或最大值在中间段，则返回对应的 x 值作为拐点
   if (min_x > quantile(p[[xvar]], 0.05) && min_x < quantile(p[[xvar]], 0.95)) {
     Inflection_point <- min_x
@@ -222,12 +225,12 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
   attr(p, "best_knot") <- used_knot
   attr(p, "model_type") <- model_type
 
-  dual_cat(paste0(blurred("====================================================")," \n\n"))
+  dual_cat(paste0(crayon::blurred("====================================================")," \n\n"))
 
   # 12. 绘图设置 -----------------------------------------------------------
   # 1. 计算密度或直方图数据
   if ("hist" %in% dist_type) {
-    hist_data <- hist(data[[xvar]], plot = FALSE, breaks = 30)  # breaks控制分箱数
+    hist_data <- graphics::hist(data[[xvar]], plot = FALSE, breaks = 30)  # breaks控制分箱数
     hist_df <- data.frame(
       xmin = head(hist_data$breaks, -1),  # 每组左边界
       xmax = tail(hist_data$breaks, -1),  # 每组右边界
@@ -237,7 +240,7 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
     range_y <- range(c(p$lower, p$upper), na.rm = TRUE)
     scale_factor <- diff(range_y) / max(hist_df$density, na.rm = TRUE) * 0.8  # 添加比例系数
 
-    plot_histogram <- geom_rect(data = hist_df,
+    plot_histogram <- ggplot2::geom_rect(data = hist_df,
                                 aes(xmin = xmin, xmax = xmax,
                                     ymin = min(range_y) - diff(range_y)*0.1,  # 从Y轴最小值开始
                                     ymax = min(range_y) - diff(range_y)*0.1 + density * scale_factor),
@@ -249,7 +252,7 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
     range_y <- range(c(p$lower, p$upper), na.rm = TRUE)
     scale_factor <- diff(range_y) / max(density_df$density, na.rm = TRUE) * 0.8  # 添加比例系数
 
-    plot_histogram <- geom_polygon(data = density_df,
+    plot_histogram <- ggplot2::geom_polygon(data = density_df,
                                    aes(x = A_BMI,
                                        y = min(range_y) - diff(range_y)*0.1 + density * scale_factor),  # 从Y轴最小值开始
                                    fill = color_dist, alpha = 0.1)
@@ -259,7 +262,7 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
   }
 
   rug_layer <- if (rug) {
-    list(geom_rug(data = data, aes(x = .data[[xvar]]), sides = "b", color = color_dist,
+    list(ggplot2::geom_rug(data = data, aes(x = .data[[xvar]]), sides = "b", color = color_dist,
                   alpha = 0.1))
   } else {
     list()
@@ -289,7 +292,7 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
 
     list(
       # 圆点标记（落在曲线上）
-      geom_point(data = data.frame(x = point_x, y = point_y),
+      ggplot2::geom_point(data = data.frame(x = point_x, y = point_y),
                  aes(x = x, y = y),
                  shape = 21,        # 带边框的圆
                  size = 4,
@@ -312,7 +315,7 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
 
 
   hline_layer <- if (ref_zero == TRUE && !is.null(hline)) {
-    geom_hline(yintercept = hline, linetype = "dashed")
+    ggplot2::geom_hline(yintercept = hline, linetype = "dashed")
   } else {
     NULL
   }
@@ -324,10 +327,10 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
     # 地毯线
     rug_layer +
     # 主回归曲线和置信区间
-    geom_line(data = p, aes(x = .data[[xvar]], y = yhat), color = color_rcs, linewidth = 1) +
-    geom_line(data = p, aes(x = .data[[xvar]], y = lower), color = color_rcs, linewidth = 0.5) +
-    geom_line(data = p, aes(x = .data[[xvar]], y = upper), color = color_rcs, linewidth = 0.5) +
-    geom_ribbon(data = p, aes(x = .data[[xvar]], ymin = lower, ymax = upper),
+    ggplot2::geom_line(data = p, aes(x = .data[[xvar]], y = yhat), color = color_rcs, linewidth = 1) +
+    ggplot2::geom_line(data = p, aes(x = .data[[xvar]], y = lower), color = color_rcs, linewidth = 0.5) +
+    ggplot2::geom_line(data = p, aes(x = .data[[xvar]], y = upper), color = color_rcs, linewidth = 0.5) +
+    ggplot2::geom_ribbon(data = p, aes(x = .data[[xvar]], ymin = lower, ymax = upper),
                 fill = color_ribbon) +
     # 添加垂直线
     ref_point +
@@ -354,10 +357,10 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
         b <- sort(unique(c(b, hline)))
         b
       },
-      expand = expansion(mult = c(0.05, 0.2))  # 上下各扩展10%的空间
+      expand = ggplot2::expansion(mult = c(0.05, 0.2))  # 上下各扩展10%的空间
     ) +
     labs(title = NULL, x = xvar) +
-    theme_bw() +
+    ggplot2::theme_bw() +
     theme(
       panel.grid = element_blank(),
       # 增加坐标轴标题与轴线的距离
@@ -370,7 +373,5 @@ yyds_rcs <- function(fit, ref_zero = TRUE, ref = NULL,
   # 显示图形
   print(plot_rcs)
   # 返回结果
-  on.exit(rm(dd), add = TRUE)
-  options(datadist = NULL)
   invisible(list(predictions = p, plot = plot_rcs))
 }

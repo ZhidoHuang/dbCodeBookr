@@ -47,7 +47,8 @@ yyds_uni_analysis(
 
 \item{full}{逻辑值，是否返回完整模型细节（估计值、置信区间上下界）。默认FALSE。}
 
-\item{event}{逻辑值，是否在二分类结局中包含事件数/样本数（Events, n/N）。默认FALSE。}
+\item{event}{逻辑值，是否在二分类结局中包含事件数/样本数（Events, n/N）。默认FALSE。
+各单因素模型分别按实际入模记录计数。分类变量分水平统计，连续变量显示该模型的总计。}
 
 \item{stepwise_reg}{逻辑值或列表，是否执行逐步回归。默认FALSE。
 若为TRUE，使用默认参数（direction="backward"）。

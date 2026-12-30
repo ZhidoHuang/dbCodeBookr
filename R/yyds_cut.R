@@ -10,13 +10,16 @@
 #' @param probs 分位数，指定根据分位数进行切割（例如 `probs = c(0.25, 0.5, 0.75)`）。
 #' @param ncut 通过指定切割的数量来进行分组（例如 `ncut = 4` 进行四分位切割）。
 #' @param suffix 新生成的变量名称的后缀，默认为 "q"（如变量 `age` 切割后生成变量 `ageq`）。
-#' @param right 是否将区间右端点包含在内，默认为 `TRUE`，即(a,b]。
+#' @param right 默认为 `TRUE`，截点归入较低一组。例如 `value = 60` 分为 ≤60 和 >60。
+#'   设为 `FALSE` 时截点归入较高一组，分为 <60 和 ≥60。
 #' @param verbose 是否在控制台输出详细信息，默认为 `TRUE`。
 #' @param file 输出文本文件名或路径。默认为 `NULL`，不输出文件；例如
 #'   `file = "四分位"` 会生成 `四分位.txt`。若未以 `.txt` 结尾，函数会自动补全。
 #' @details 使用 `data` 时，`probs` 和 `ncut` 的断点由普通 `quantile()` 计算；
 #'   使用 `design` 时，断点由 `survey::svyquantile()` 计算，会纳入抽样权重及
 #'   design 的复杂抽样结构。`value` 是用户指定的固定断点，不进行加权计算。
+#'   分位点重合时不拆分相同取值。分组失败会警告并跳过该变量。
+#'   若同名结果列已存在，分组失败会停止调用，避免把旧列当作新结果。
 #'
 #' @return 输入为数据框时，返回带有新切割变量的数据框；输入为
 #'   `survey.design`/`svyrep.design` 时，返回在 `$variables` 中增加新变量的同类
@@ -98,57 +101,40 @@ yyds_cut <- function(data = NULL, vars, value = NULL, probs = NULL, ncut = NULL,
   }
 
   for (var in vars) {
+    new_varname <- paste0(var, suffix)
     tryCatch({
       vec <- data[[var]]
 
       # 生成 breaks 和 labels
       if (!is.null(value)) {
         cuts <- sort(unique(value))
-        breaks <- c(-Inf, cuts, Inf)
-
-        # 根据 right 调整标签方向
-        if (right) {
-          labels <- c(
-            paste0("≤", cuts[1]),
-            paste0(cuts[-length(cuts)], "–", cuts[-1]),
-            paste0("≥", cuts[length(cuts)])
-          )
+        n <- length(cuts)
+        labels <- c(
+          paste0(if (right) "≤" else "<", cuts[1L]),
+          if (n > 1L) paste0(cuts[-n], "–", cuts[-1L]),
+          paste0(if (right) ">" else "≥", cuts[n])
+        )
+      } else if (!is.null(probs) || !is.null(ncut)) {
+        if (!is.null(probs)) {
+          positions <- sort(probs)
+          pcts <- round(100 * c(0, positions, 1))
+          labels <- paste0(pcts[-length(pcts)], "–", pcts[-1L], "th")
         } else {
-          labels <- c(
-            paste0("<", cuts[1]),
-            paste0(cuts[-length(cuts)], "–", cuts[-1]),
-            paste0(">", cuts[length(cuts)])
-          )
+          positions <- seq(0, 1, length.out = ncut + 1L)[-c(1L, ncut + 1L)]
+          labels <- paste0("Q", seq_len(ncut))
         }
-      } else if (!is.null(probs)) {
-        quantiles <- get_quantiles(var, probs)
-        cuts <- unique(quantiles)
-        breaks <- c(-Inf, cuts, Inf)
-        pcts <- round(100 * c(0, probs, 1))
-
-        # 根据 right 调整标签方向
-        if (right) {
-          labels <- paste0(pcts[-length(pcts)], "–", pcts[-1], "th")
-        } else {
-          labels <- paste0(pcts[-1], "–", pcts[-length(pcts)], "th")
+        cuts <- get_quantiles(var, positions)
+        if (anyDuplicated(cuts)) {
+          stop("分位点重合，无法按要求分成 ", length(labels), " 组。")
         }
-      } else if (!is.null(ncut)) {
-        probs_seq <- seq(0, 1, length.out = ncut + 1)
-        cuts <- get_quantiles(var, probs_seq[-c(1, length(probs_seq))])
-        cuts <- unique(cuts)
-        breaks <- c(-Inf, cuts, Inf)
-
-        # 修正：直接生成 Q1 到 Qncut 的标签
-        labels <- paste0("Q", seq_len(ncut))
       } else {
         stop("请提供 value、probs 或 ncut 参数之一。")
       }
 
       # 创建新变量
-      new_varname <- paste0(var, suffix)
+      breaks <- c(-Inf, cuts, Inf)
       data[[new_varname]] <- cut(vec, breaks = breaks, labels = labels,
                                  include.lowest = TRUE, right = right)
-      data[[new_varname]] <- as.factor(data[[new_varname]])
 
       break_label <- if (!is.null(value)) {
         "断点（指定）"
@@ -166,10 +152,12 @@ yyds_cut <- function(data = NULL, vars, value = NULL, probs = NULL, ncut = NULL,
       emit_output(output)
 
     }, error = function(e) {
-      emit_output(
-        paste0("Error with variable ", var, ": ", e$message),
-        show_console = TRUE
-      )
+      msg <- paste0(var, " 分组失败：", conditionMessage(e))
+      if (new_varname %in% names(data)) {
+        stop(msg, " 已有同名列 ", new_varname, "，本次未返回结果。", call. = FALSE)
+      }
+      emit_output(msg, show_console = FALSE)
+      warning(msg, call. = FALSE)
     })
   }
 

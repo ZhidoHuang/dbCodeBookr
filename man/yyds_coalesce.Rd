@@ -16,13 +16,13 @@ yyds_coalesce(
 \arguments{
 \item{data}{要处理的数据框}
 
-\item{key_chr}{要合并的列名中包含的关键字符（后缀、前缀或中间部分），默认为c("_a", "_b", "_c")}
+\item{key_chr}{按取值优先级排列的列名标记。默认依次取 \code{"_a"}、\code{"_b"}、\code{"_c"}。}
 
 \item{pattern}{匹配模式，可选："ends_with"（后缀匹配）、"starts_with"（前缀匹配）或"contains"（包含匹配），默认为"ends_with"}
 
 \item{new_suffix}{新列名的后缀，如果为NULL则使用基础名}
 
-\item{valid_var}{用于验证合并结果的变量名（通常是ID变量），如果提供则会输出合并统计信息}
+\item{valid_var}{可选的分组变量名。指定时分组打印合并前后的非缺失数，省略时只合并数据。}
 
 \item{remove_original}{是否移除原始列，默认为TRUE}
 }
@@ -35,7 +35,9 @@ yyds_coalesce(
 \details{
 该函数主要用于处理具有相同变量但来自不同来源的数据（如调查数据中的多波次测量）。
 它会自动识别具有相同基础变量名但不同后缀/前缀的列，并使用dplyr::coalesce合并它们。
-合并列位于第一个子列之前，便于后续分析。
+每行按 \code{key_chr} 的顺序取第一个非缺失值。例如 \code{c("_1", "_2")} 优先取
+\verb{_1} 列，缺失时才取 \verb{_2} 列。指定 \code{valid_var} 时，统计表也按此顺序展示。
+合并列仍放在原数据框中最靠前的来源列之前。
 }
 \examples{
 \dontrun{
@@ -43,13 +45,14 @@ yyds_coalesce(
 df <- data.frame(
   id = 1:5,
   score_a = c(1, NA, 3, NA, 5),
-  score_b = c(NA, 2, 3, 4, NA),
+  score_b = c(NA, 2, 8, 4, NA),
   value_x = c(10, NA, 30, NA, NA),
   value_y = c(NA, 20, NA, 40, 50)
 )
 
-# 合并以后缀_a和_b结尾的列
-yyds_coalesce(df, key_chr = c("_a", "_b"), pattern = "ends_with")
+# 第三行两个来源都有值，优先取 score_a 得到 3，优先取 score_b 得到 8。
+yyds_coalesce(df, key_chr = c("_a", "_b"))
+yyds_coalesce(df, key_chr = c("_b", "_a"))
 
 # 合并并保留原始列，添加"_merged"后缀
 yyds_coalesce(df, key_chr = c("_a", "_b"), pattern = "ends_with",

@@ -41,7 +41,7 @@ yyds_sub_analysis(
 
 \item{stratify_vars}{用于分层分析的变量（字符串向量）。}
 
-\item{ref}{是否展示ref组在森林图中。默认为 TRUE。}
+\item{ref}{是否在森林图中展示参照组。默认为 FALSE。各亚组参照组不同时保留参照行。}
 
 \item{plot_type}{图类型 c(1,2,3)。}
 
@@ -68,9 +68,8 @@ yyds_sub_analysis(
 \item 普通模型的交互作用 P 值通过 \code{yyds_pforinteraction()} 进行 LRT；复杂抽样
 design 模型通过 \code{survey::regTermTest()} 进行 Wald 检验。两种分支采用相同的
 控制台提示、P 值格式和结果表位置。
-\item \code{design} 加权分支输出与普通分支一致的 \code{total_event_N} 和
-\verb{Events, n/N} 列；两者均按实际进入 \code{svycoxph()} / \code{svyglm()}
-的 complete-case 模型样本统计。
+\item 普通和加权分析均按各亚组实际入模记录统计 \code{total_event_N} 和
+\verb{Events, n/N}。仅展示该亚组有记录的暴露水平。
 \item 普通分支和 \code{design} 加权分支共用同一套森林图生成逻辑。
 }
 }

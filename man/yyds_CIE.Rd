@@ -38,7 +38,7 @@ yyds_CIE(
 
 \item{family}{GLM 的分布族，默认 binomial（logistic 回归）。
 可指定 gaussian（线性回归）、poisson（Poisson 回归）等，
-该参数将直接传递给 glm()。Cox 模型时自动忽略。}
+\code{binomial} 和 \code{binomial()} 均可使用。Cox 模型忽略此参数。}
 }
 \value{
 不可见返回一个列表（invisible list），包含以下元素：
@@ -50,7 +50,7 @@ yyds_CIE(
 \item{removed_covariates}{被删除的候选变量向量}。
 \item{removal_log}{数据框，记录每一步删除的变量名及效应变化百分比}。
 \item{final_model}{最终模型的拟合对象（glm 或 coxph）}。
-\item{exposure_coef}{暴露的对数效应系数（log-OR 或 log-HR）}。
+\item{exposure_coef}{暴露的原始回归系数}。
 \item{exposure_effect}{暴露的效应估计值（OR/HR/系数），
 logistic/Cox 模型返回 OR/HR，其他 GLM 返回系数本身}。
 }
@@ -64,7 +64,8 @@ logistic/Cox 模型返回 OR/HR，其他 GLM 返回系数本身}。
 \details{
 \strong{方法说明}
 \enumerate{
-\item 从全模型（强制变量 + 全部候选混杂）开始。
+\item 按暴露、结局、随访时间、强制变量和全部候选变量选取完整记录。
+全模型、每次删减模型及最终模型均使用这批记录。
 \item 每次尝试删除一个候选变量，计算暴露系数相对全模型的百分比变化。
 \item 选出变化最小的变量：若变化 < 阈值，永久删除该变量并更新全模型；若变化 ≥ 阈值，停止迭代。
 \item 重复步骤 2-3 直至不能再删除。

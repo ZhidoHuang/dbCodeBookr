@@ -21,6 +21,7 @@
 #' @param p_digits P值保留的小数位数，默认3。
 #' @param full 逻辑值，是否返回完整模型细节（估计值、置信区间上下界）。默认FALSE。
 #' @param event 逻辑值，是否在二分类结局中包含事件数/样本数（Events, n/N）。默认FALSE。
+#'   各单因素模型分别按实际入模记录计数。分类变量分水平统计，连续变量显示该模型的总计。
 #' @param stepwise_reg 逻辑值或列表，是否执行逐步回归。默认FALSE。
 #'   若为TRUE，使用默认参数（direction="backward"）。
 #'   若为列表，可指定：list(direction="both", trace=0, k=2)
@@ -73,6 +74,12 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
                               ph_test = TRUE) {
 
   # ==================== 辅助函数 ====================
+
+  # 保留结局名供导出使用，不在表格中增加列。
+  univariable_table <- function(x) {
+    attr(x, "yyds") <- list(outcome = outcome, univariable = TRUE, weighted = !is.null(design))
+    x
+  }
 
   # 标准化family参数
   standardize_family <- function(family) {
@@ -216,7 +223,7 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
     })
 
     results_svy <- results_svy[, setdiff(names(results_svy), "VARS"), drop = FALSE]
-    return(results_svy)
+    return(univariable_table(results_svy))
   }
 
   if (is.null(data)) {
@@ -248,7 +255,7 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
     # 拟合模型
     fit <- tryCatch({
       if (model_type == "cox") {
-        coxph(formula, data = data)
+        coxph(formula, data = data, model = TRUE)
       } else {
         glm(formula, data = data, family = family_obj)
       }
@@ -272,25 +279,24 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
 
     # 判断是否需要指数化
     exponentiate <- model_type == "cox" ||
-      (model_type == "glm" && family_name %in% c("binomial", "poisson", "quasipoisson"))
+      (model_type == "glm" && family_name %in% c("binomial", "quasibinomial", "poisson", "quasipoisson"))
 
     sum_tab <- broom::tidy(fit, conf.int = TRUE, exponentiate = FALSE)
+    mf <- stats::model.frame(fit)
+    predictor <- mf[[2L]]
+    count <- NULL
+    if (event && (model_type == "cox" || family_name %in% c("binomial", "quasibinomial"))) {
+      status <- fitted_event_status(stats::model.response(mf))
+      count <- function(i) paste0(sum(status[i]), "/", length(i))
+    }
 
     # 处理因子变量
-    if (is.factor(data[[var]])) {
-      ref_level <- levels(data[[var]])[1]
-      other_levels <- levels(data[[var]])[-1]
-
-      # 计算事件数
-      events_total <- rep(NA, length(levels(data[[var]])))
-      if (event && (model_type == "cox" ||
-                    (model_type == "glm" && family_name %in% c("binomial")))) {
-        if (is.numeric(data[[outcome]]) || is.logical(data[[outcome]])) {
-          event_table <- with(data, table(get(var), get(outcome)))
-          if (ncol(event_table) >= 2) {
-            events_total <- paste(event_table[, 2], "/", rowSums(event_table), sep = "")
-          }
-        }
+    if (is.factor(predictor)) {
+      ref_level <- levels(predictor)[1L]
+      other_levels <- levels(predictor)[-1L]
+      events_total <- rep(NA_character_, nlevels(predictor))
+      if (!is.null(count)) {
+        events_total <- unname(vapply(split(seq_along(predictor), predictor), count, character(1)))
       }
 
       # 参考组行
@@ -362,7 +368,7 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
           conf.high = NA_character_,
           p.value = NA_character_,
           P = NA_real_,
-          events_n_N = "-",
+          events_n_N = if (is.null(count)) "-" else count(seq_along(predictor)),
           VARS = var
         )
       } else {
@@ -373,7 +379,7 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
           conf.high = format_effect(matched_row$conf.high, exponentiate, effect_digits),
           p.value = format_pvalue(matched_row$p.value, p_digits),
           P = matched_row$p.value,
-          events_n_N = "-",
+          events_n_N = if (is.null(count)) "-" else count(seq_along(predictor)),
           VARS = var
         )
       }
@@ -383,7 +389,7 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
   # 格式化单因素结果表
   effect_info <- dplyr::case_when(
     model_type == "cox" ~ list(label = "HR (95% CI)", name = "hr"),
-    model_type == "glm" && family_name == "binomial" ~ list(label = "OR (95% CI)", name = "or"),
+    model_type == "glm" && family_name %in% c("binomial", "quasibinomial") ~ list(label = "OR (95% CI)", name = "or"),
     model_type == "glm" && family_name %in% c("poisson", "quasipoisson") ~ list(label = "RR (95% CI)", name = "rr"),
     model_type == "glm" && family_name == "gaussian" ~ list(label = "β (95% CI)", name = "β"),
     TRUE ~ list(label = "Coef (95% CI)", name = "coef")
@@ -410,32 +416,14 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
     if (x %in% names(name_mapping)) name_mapping[x] else x
   })
 
-  # 筛选输出列
-  keep_cols <- if (full) {
-    if (event) {
-      c("Variable", "Events, n/N", effect_info$label, "p-value",
-        effect_info$name, "lower", "upper", "VARS", "P")
-    } else {
-      c("Variable", effect_info$label, "p-value",
-        effect_info$name, "lower", "upper", "VARS", "P")
-    }
-  } else {
-    if (event) {
-      c("Variable", "Events, n/N", effect_info$label, "p-value", "VARS", "P")
-    } else {
-      c("Variable", effect_info$label, "p-value", "VARS", "P")
-    }
-  }
-
-  uni_results <- results[, intersect(keep_cols, names(results)), drop = FALSE]
-
-  # 如果不需要逐步回归，直接返回
-  if (isFALSE(stepwise_reg)) {
-    return(uni_results[, 1:3])
-  }
+  # 展示列与逐步回归使用的原始 P 值分开。
+  keep_cols <- c("Variable", if (event) "Events, n/N", effect_info$label, "p-value",
+                 if (full) c(effect_info$name, "lower", "upper"))
+  uni_results <- univariable_table(results[, keep_cols, drop = FALSE])
+  if (isFALSE(stepwise_reg)) return(uni_results)
 
   # 提取显著变量
-  sig_rows <- uni_results$P < p_threshold & !is.na(uni_results$P)
+  sig_rows <- results$P < p_threshold & !is.na(results$P)
 
   if (!any(sig_rows)) {
     warning(paste("\n未发现 P <", p_threshold, "的显著变量，跳过逐步回归"))
@@ -443,14 +431,8 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
   }
 
   # 提取显著变量的VARS列
-  pre_vars_raw <- uni_results[sig_rows, "VARS"]
-  if (is.list(pre_vars_raw)) {
-    pre_vars_raw <- unlist(pre_vars_raw)
-  }
-  pre_vars_raw <- as.character(pre_vars_raw)
-  pre_vars_raw <- pre_vars_raw[!is.na(pre_vars_raw)]
-  pre_vars <- unique(pre_vars_raw)
-  pre_vars <- pre_vars[pre_vars != ""]
+  pre_vars <- unique(results$VARS[sig_rows])
+  pre_vars <- pre_vars[!is.na(pre_vars) & nzchar(pre_vars)]
 
   if (length(pre_vars) == 0) {
     warning(paste("未发现有效的显著变量，跳过逐步回归"))
@@ -544,7 +526,7 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
     cat(paste("yyds_table2 执行失败：", e$message))
     cat("使用 broom::tidy 作为备选方案")
     exponentiate <- model_type == "cox" ||
-      (model_type == "glm" && family_name %in% c("binomial", "poisson", "quasipoisson"))
+      (model_type == "glm" && family_name %in% c("binomial", "quasibinomial", "poisson", "quasipoisson"))
     tidy_result <- broom::tidy(final_model, conf.int = TRUE, exponentiate = exponentiate)
     if("p.value" %in% names(tidy_result)) {
       tidy_result$p.value <- format_pvalue(tidy_result$p.value, p_digits)
@@ -642,7 +624,7 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
   # ==================== 返回结果 ====================
 
   return(list(
-    单因素 = uni_results[, 1:3],
+    单因素 = uni_results,
     多因素逐步后退法 = multi_results,
     PH检验 = ph_results,
     VIF检验 = vif_results

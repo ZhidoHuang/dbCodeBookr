@@ -16,7 +16,7 @@
 #' @param exposure 暴露变量，可以是分类变量或连续变量。
 #' @param adjust_vars 向模型中加入的协变量（字符串向量）。
 #' @param stratify_vars 用于分层分析的变量（字符串向量）。
-#' @param ref 是否展示ref组在森林图中。默认为 TRUE。
+#' @param ref 是否在森林图中展示参照组。默认为 FALSE。各亚组参照组不同时保留参照行。
 #' @param plot_type 图类型 c(1,2,3)。
 #' @param plot_column 用于绘图的列索引，可自选展示列和排序。
 #' @param xlim X轴范围，用于控制森林图的显示范围。
@@ -31,9 +31,8 @@
 #'   - 普通模型的交互作用 P 值通过 `yyds_pforinteraction()` 进行 LRT；复杂抽样
 #'     design 模型通过 `survey::regTermTest()` 进行 Wald 检验。两种分支采用相同的
 #'     控制台提示、P 值格式和结果表位置。
-#'   - `design` 加权分支输出与普通分支一致的 `total_event_N` 和
-#'     `Events, n/N` 列；两者均按实际进入 `svycoxph()` / `svyglm()`
-#'     的 complete-case 模型样本统计。
+#'   - 普通和加权分析均按各亚组实际入模记录统计 `total_event_N` 和
+#'     `Events, n/N`。仅展示该亚组有记录的暴露水平。
 #'   - 普通分支和 `design` 加权分支共用同一套森林图生成逻辑。
 #'
 #' @examples
@@ -150,6 +149,8 @@ yyds_sub_analysis <- function(data = NULL,
     stop("\n 'time' and 'family_type' cannot both be provided.")
   }
 
+  info <- list(outcome = status, exposure = exposure, adjust = adjust_vars,
+               weighted = !is.null(design))
   bt <- function(x) paste0("`", x, "`")
 
   standardize_family <- function(family_type) {
@@ -164,41 +165,30 @@ yyds_sub_analysis <- function(data = NULL,
            stop("\n Unsupported family_type type."))
   }
 
-  extract_exposure_rows <- function(tab, exposure, exposure_data, ref) {
-    if (is.factor(exposure_data) || is.character(exposure_data)) {
-      lv <- levels(factor(exposure_data))
-      header_idx <- which(tab$Variable == exposure)[1]
-      if (is.na(header_idx)) return(tab[0, , drop = FALSE])
-      idx <- seq(header_idx + 1, length.out = length(lv))
-      idx <- idx[idx <= nrow(tab)]
-      out <- tab[idx, , drop = FALSE]
-      if (!isTRUE(ref) && nrow(out) > 0) {
-        out <- out[out$Variable != lv[1] & out$Variable != paste0("  ", lv[1]), , drop = FALSE]
-      }
-      out
+  # 每个模型单独取暴露和总人数。同名亚组不会跨分层合计。
+  extract_exposure_rows <- function(fit) {
+    tab <- yyds_table2(fit, full = TRUE, event = TRUE, time_unit = NULL)
+    mf <- stats::model.frame(fit)
+    x <- mf[[exposure]]
+    if (is.factor(x) || is.character(x)) {
+      # 只取该变量标题下、实际进入模型的水平，不按全数据的水平数截行。
+      block <- cumsum(!startsWith(tab$Variable, "  "))
+      header <- match(exposure, tab$Variable)
+      levels_used <- paste0("  ", unique(as.character(x)))
+      keep <- !is.na(header) & block == block[header] & tab$Variable %in% levels_used
     } else {
-      tab[tab$Variable == exposure, , drop = FALSE]
+      keep <- tab$Variable == exposure
     }
-  }
-
-  model_counts <- function(fit, has_event) {
-    mf <- tryCatch(model.frame(fit), error = function(e) NULL)
-    n <- if (is.null(mf)) NA_integer_ else nrow(mf)
-    events <- NA_integer_
-
-    if (!is.null(mf) && isTRUE(has_event)) {
-      response <- model.response(mf)
-      if (inherits(response, "Surv")) {
-        status_col <- if ("status" %in% colnames(response)) "status" else ncol(response)
-        events <- sum(response[, status_col] == 1, na.rm = TRUE)
-      } else if (is.matrix(response) && ncol(response) >= 2) {
-        events <- sum(response[, 1], na.rm = TRUE)
-      } else {
-        events <- sum(response == 1, na.rm = TRUE)
-      }
+    out <- tab[keep, , drop = FALSE]
+    if (nrow(out) == 0L) return(out)
+    out$p_interaction <- NA_character_
+    out$total_event_N <- if (!is.null(time) || family_type %in% c("binomial", "quasibinomial")) {
+      events <- fitted_event_status(stats::model.response(mf))
+      paste0(sum(events), "/", nrow(mf))
+    } else {
+      nrow(mf)
     }
-
-    list(n = n, events = events)
+    out
   }
 
   draw_forest <- function(p) {
@@ -212,7 +202,7 @@ yyds_sub_analysis <- function(data = NULL,
     invisible(p)
   }
 
-  make_forest_plot <- function(dt_plot, exposure_data) {
+  make_forest_plot <- function(dt_plot) {
     dt_plot$Stratum <- factor(dt_plot$Stratum, levels = unique(dt_plot$Stratum))
     dt_plot$Subgroup <- paste0("     ", dt_plot$Subgroup)
     dt_plot <- dt_plot %>%
@@ -249,12 +239,13 @@ yyds_sub_analysis <- function(data = NULL,
 
     theme_forest <- forestploter::forest_theme(base_size = 10)
 
-    if (ref == FALSE) {
-      if (any(dt_plot[[5]] == "Ref")) {
-        colnames(dt_plot)[3] <- paste0(" (vs. ", levels(as.factor(exposure_data))[1], ")")
+    if (!ref) {
+      is_ref <- dt_plot[[5]] %in% "Ref"
+      refs <- unique(trimws(dt_plot[[3]][is_ref]))
+      if (length(refs) == 1L) {
+        colnames(dt_plot)[3] <- paste0(" (vs. ", refs, ")")
+        dt_plot <- dt_plot[!is_ref, ]
       }
-      dt_plot[[8]] <- c("", dt_plot[[8]][-nrow(dt_plot)])
-      dt_plot <- dt_plot[dt_plot[[5]] != "Ref", ]
     }
 
     if (!is.null(time) || family_type %in% c("binomial", "quasibinomial", "poisson", "quasipoisson")) {
@@ -346,6 +337,32 @@ yyds_sub_analysis <- function(data = NULL,
 
     attr(p, "plot_data") <- dt_plot
     p
+  }
+
+  finish_results <- function(groups) {
+    dt_plot <- dplyr::bind_rows(groups, .id = "Stratum")
+    if (!nrow(dt_plot)) stop("没有可估计的亚组结果。")
+    result_table <- dt_plot[, c("Stratum", "Subgroup", exposure, "total_event_N",
+                                "Events, n/N", names(dt_plot)[5L], "p-value", "sign", "p_interaction")]
+    result_table$Stratum <- factor(result_table$Stratum, levels = unique(result_table$Stratum))
+    result_table$Subgroup <- paste0("      ", result_table$Subgroup)
+    result_table <- result_table %>%
+      group_by(Stratum, .drop = FALSE) %>%
+      dplyr::do({
+        header <- .[1L, ]
+        header[] <- NA
+        header$Stratum <- .$Stratum[1L]
+        header$Subgroup <- .$Stratum[1L]
+        header$p_interaction <- .$p_interaction[1L]
+        .$p_interaction[1L] <- NA
+        rbind(header, .)
+      }) %>%
+      dplyr::ungroup()
+
+    p <- make_forest_plot(dt_plot)
+    draw_forest(p)
+    attr(result_table, "yyds") <- info
+    invisible(list(table = result_table, plot = p))
   }
 
   # ==================== 复杂抽样加权亚组分析 ====================
@@ -587,6 +604,15 @@ yyds_sub_analysis <- function(data = NULL,
         endpoint_lines <- make_complete_case_endpoint_lines(diagnostic_data, design_lv)
         covariate_lines <- make_complete_case_covariate_lines(diagnostic_data, adjust_lv)
 
+        # 完整记录中没有的水平会给加权 Cox 留下一列全零值。
+        # 只移除本次拟合的空水平，保留原抽样设计、权重和已有水平的顺序。
+        for (v in c(exposure, adjust_lv)) {
+          x <- design_lv$variables[[v]]
+          if (!is.factor(x)) next
+          unused <- setdiff(levels(x), as.character(diagnostic_data[[v]]))
+          if (length(unused)) design_lv$variables[[v]] <- droplevels(x, exclude = unused)
+        }
+
         fit_lv_error <- NULL
         fit_lv <- tryCatch({
           if (!is.null(time)) {
@@ -611,9 +637,8 @@ yyds_sub_analysis <- function(data = NULL,
           return(NULL)
         }
 
-        has_event <- !is.null(time) || family_type %in% c("binomial", "quasibinomial")
         tab <- tryCatch(
-          yyds_table2(fit_lv, full = TRUE, event = TRUE, time_unit = NULL),
+          extract_exposure_rows(fit_lv),
           error = function(e) {
             cat_svy_failure(
               stage = "yyds_table2 提取失败",
@@ -628,7 +653,6 @@ yyds_sub_analysis <- function(data = NULL,
           }
         )
         if (is.null(tab)) return(NULL)
-        tab <- extract_exposure_rows(tab, exposure, design_lv$variables[[exposure]], ref = TRUE)
         if (nrow(tab) == 0) {
           cat_svy_failure(
             stage = "暴露变量结果为空",
@@ -642,26 +666,8 @@ yyds_sub_analysis <- function(data = NULL,
           return(NULL)
         }
 
-        effect_col <- grep("\\(95% CI\\)", names(tab), value = TRUE)[1]
-        effect_num_col <- intersect(c("hr", "or", "rr", "β", "coef"), names(tab))[1]
-        if (is.na(effect_num_col)) effect_num_col <- "coef"
-
-        out <- data.frame(
-          Subgroup = rep(lv, nrow(tab)),
-          check.names = FALSE,
-          stringsAsFactors = FALSE
-        )
-        out[[exposure]] <- tab$Variable
-        out[["Events, n/N"]] <- if ("Events, n/N" %in% names(tab)) tab[["Events, n/N"]] else NA_character_
-        out[[effect_col]] <- tab[[effect_col]]
-        out[["p-value"]] <- tab[["p-value"]]
-        out[["sign"]] <- tab[["sign"]]
-        out[[effect_num_col]] <- if (effect_num_col %in% names(tab)) tab[[effect_num_col]] else NA_real_
-        out[["lower"]] <- tab[["lower"]]
-        out[["upper"]] <- tab[["upper"]]
-        out[["p_interaction"]] <- NA_character_
-        out[["adjusted"]] <- paste(adjust_lv, collapse = "+")
-        out
+        names(tab)[1L] <- exposure
+        dplyr::bind_cols(Subgroup = lv, tab)
       })
 
       res_all[[sub]] <- dplyr::bind_rows(res_sub)
@@ -670,64 +676,14 @@ yyds_sub_analysis <- function(data = NULL,
       }
     }
 
-    combined_results <- dplyr::bind_rows(res_all, .id = "Stratum")
-
-    if (!is.null(time) || family_type %in% c("binomial", "quasibinomial")) {
-      combined_results <- combined_results %>%
-        mutate(
-          event = as.numeric(sapply(strsplit(`Events, n/N`, "/"), `[`, 1)),
-          N = as.numeric(sapply(strsplit(`Events, n/N`, "/"), `[`, 2))
-        ) %>%
-        group_by(Stratum, Subgroup) %>%
-        mutate(
-          total_event_N = paste0(sum(event, na.rm = TRUE), "/", sum(N, na.rm = TRUE))
-        ) %>%
-        dplyr::ungroup()
-
-      dt_plot <- combined_results[, c(1:11, 15)]
-      result_table <- combined_results[, c(1:3, 15, 4:7, 11)]
-    } else {
-      combined_results <- combined_results %>%
-        group_by(Stratum, Subgroup) %>%
-        mutate(
-          total_event_N = sum(as.numeric(`Events, n/N`), na.rm = TRUE)
-        ) %>%
-        dplyr::ungroup()
-
-      dt_plot <- combined_results[, c(1:11, 13)]
-      result_table <- combined_results[, c(1:3, 13, 4:7, 11)]
-    }
-
-    result_table$Stratum <- factor(result_table$Stratum, levels = unique(result_table$Stratum))
-    result_table$Subgroup <- paste0("      ", result_table$Subgroup)
-    result_table <- result_table %>%
-      group_by(Stratum, .drop = FALSE) %>%
-      dplyr::do({
-        a <- .$Stratum[1]
-        b <- .$p_interaction[1]
-        .$p_interaction[1] <- NA
-
-        new_row <- .[1, ]
-        new_row[] <- NA
-        new_row$Stratum <- a
-        new_row$Subgroup <- a
-        new_row$p_interaction <- b
-
-        rbind(new_row, .)
-      }) %>%
-      dplyr::ungroup()
-
-    p <- make_forest_plot(dt_plot, design$variables[[exposure]])
-    draw_forest(p)
-
-    return(invisible(list(table = result_table, plot = p)))
+    return(finish_results(res_all))
   }
 
   if (is.null(data)) {
     stop("\n普通分析模式下必须提供 data；复杂抽样加权分析请提供 design。")
   }
 
-  check_vars <- c(status, exposure, adjust_vars, stratify_vars)
+  check_vars <- c(status, time, exposure, adjust_vars, stratify_vars)
   missing_vars <- setdiff(check_vars, names(data))
 
   if (length(missing_vars) > 0) {
@@ -744,7 +700,7 @@ yyds_sub_analysis <- function(data = NULL,
 
   # 如果time存在或者family_type为"binomial"，则status必须为2分类1和0
   if (!is.null(time) || family_type == "binomial") {
-    if (length(unique(data[[status]])) != 2) {
+    if (length(unique(na.omit(data[[status]]))) != 2) {
       stop("\n For survival analysis or binomial family, status '",status,"' must be a binary variable.")
     }
   }
@@ -762,24 +718,16 @@ yyds_sub_analysis <- function(data = NULL,
       family_type <- trimws(tolower(family_type))
     }
 
-    if (is.factor(data_sub[[exposure]])) {
-      rows <- nlevels(data_sub[[exposure]]) + 1
-    } else if (is.character(data_sub[[exposure]])) {
-      rows <- length(unique(data_sub[[exposure]])) + 1
-    } else {
-      rows <- 1
-    }
-
     results <- data_sub %>%
       group_by(!!rlang::sym(sub)) %>%
-      group_modify(~ {
-        current_data <- .
+      dplyr::group_modify(~ {
+        current_data <- droplevels(.)
 
         if (!is.null(time)) {
           # Cox 模型
           f_formula <- as.formula(paste("Surv(", time, ",", status, ") ~ ", exposure,
                                         if (adjusted != "") paste("+", adjusted) else "", sep = ""))
-          model_fit <- tryCatch(coxph(f_formula, data = current_data), error = function(e) NULL)
+          model_fit <- tryCatch(coxph(f_formula, data = current_data, model = TRUE), error = function(e) NULL)
         } else if (family_type == "binomial") {
           # GLM 模型
           f_formula <- as.formula(paste(status, "~", exposure,
@@ -801,14 +749,10 @@ yyds_sub_analysis <- function(data = NULL,
 
         if (is.null(model_fit)) return(data.frame())
 
-        f_table <- tryCatch(
-          yyds_table2(model_fit, full = TRUE, time_unit = NULL),
-          error = function(e) data.frame()
-        )
-
-        if (rows == 1) f_table[1:1, ] else f_table[2:rows, ]
+        extract_exposure_rows(model_fit)
       }) %>%
       dplyr::ungroup()
+    if (nrow(results) == 0L) next
 
     adjusted2 <- paste(unique(c(adjust_vars, sub)), collapse = "+")
 
@@ -837,74 +781,10 @@ yyds_sub_analysis <- function(data = NULL,
       "NA"
     }
 
-    results[1,10] <- p_interaction
-    results[1,11] <- adjusted
-    colnames(results)[1] <- "Subgroup"
-    colnames(results)[2] <- exposure
-    colnames(results)[10] <- "p_interaction"
-    colnames(results)[11] <- "adjusted"
-
+    results$p_interaction[1L] <- p_interaction
+    names(results)[1:2] <- c("Subgroup", exposure)
     results$Subgroup <- as.factor(results$Subgroup)
-
     final_results[[sub]] <- results
   }
-  combined_results <- bind_rows(final_results, .id = "Stratum")
-
-  if (!is.null(time) || family_type == "binomial") {
-    combined_results <- combined_results %>%
-      # 将 event_n_N 列拆分为 event 和 N
-      mutate(
-        event = as.numeric(sapply(strsplit(`Events, n/N`, "/"), `[`, 1)),
-        N = as.numeric(sapply(strsplit(`Events, n/N`, "/"), `[`, 2))
-      ) %>%
-      # 按 var 分组
-      group_by(Subgroup) %>%
-      # 计算 total_event 和 total_N 并添加 "total_event/total_N" 字符串列
-      mutate(
-        total_event_N = paste0(sum(event), "/", sum(N))  # 添加 total_event/total_N 列
-      )
-
-    dt_plot <- combined_results[,c(1:11,15)]
-    result_table <- combined_results[,c(1:3,15,4:7,11)]
-
-  } else {
-    combined_results <- combined_results %>%
-      # 按 var 分组
-      group_by(Subgroup) %>%
-      # 计算 total_event 和 total_N 并添加 "total_event/total_N" 字符串列
-      mutate(
-        total_event_N = sum(as.numeric(`Events, n/N`)))  # 添加 total_event/total_N 列
-
-    dt_plot <- combined_results[,c(1:11,13)]
-    result_table <- combined_results[,c(1:3,13,4:7,11)]
-  }
-
-
-
-  result_table$Stratum <- factor(result_table$Stratum, levels = unique(result_table$Stratum))
-  result_table$Subgroup <- paste0("      ",result_table$Subgroup)
-  result_table <- result_table %>%
-    group_by(Stratum, .drop = FALSE) %>%  # .drop = FALSE 保留所有因子水平
-    dplyr::do({
-      a <- .$Stratum[1]
-      b <- .$p_interaction[1]
-      .$p_interaction[1] <- NA
-
-      # 创建汇总行
-      new_row <- .[1, ]
-      new_row[] <- NA
-      new_row$Stratum <- a
-      new_row$Subgroup <- a
-      new_row$p_interaction <- b
-
-      # 合并
-      rbind(new_row, .)
-    }) %>%
-    dplyr::ungroup()
-
-
-  p <- make_forest_plot(dt_plot, data[[exposure]])
-  draw_forest(p)
-
-  return(invisible(list(table = result_table, plot = p)))
+  finish_results(final_results)
 }

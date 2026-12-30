@@ -41,6 +41,8 @@ Imports:
     tidyr,
     withr
 Suggests:
+    flextable,
     hongkong,
+    officer (>= 0.7.4),
     testthat (>= 3.0.0)
 Config/testthat/edition: 3
