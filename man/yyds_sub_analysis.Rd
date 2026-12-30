@@ -53,6 +53,7 @@ yyds_sub_analysis(
 }
 \value{
 返回一个列表：\code{table} 为格式化后的回归结果汇总表，\code{plot} 为森林图对象。
+森林图的点和区间使用模型原始估计值，表格中的数值保留两位小数。
 }
 \description{
 \itemize{

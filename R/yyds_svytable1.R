@@ -652,6 +652,6 @@ yyds_svytable1 <- function(
   miss <- setdiff(all_cols, names(out)); if (length(miss)) out[miss] <- ""
   out <- out[, all_cols, drop = FALSE]
   rownames(out) <- NULL
-  attr(out, "yyds") <- list(group = g, weighted = TRUE)
+  attr(out, "yyds") <- list(type = "baseline", group = g, weighted = TRUE)
   out
 }

@@ -16,6 +16,7 @@
 #'
 #' @param effect_digits Number of decimal places for effect estimates. Default is 2.
 #' @param p_digits Number of decimal places for p-values. Default is 3.
+#'   Smaller values are shown as inequalities, e.g. `<0.001` at 3 decimals.
 #' @param full Logical, whether to return full model details (estimate, CI bounds).
 #'   Default is TRUE.
 #' @param event Show the `Events, n/N` column (default `TRUE`). Setting
@@ -149,6 +150,13 @@ yyds_table2 <- function(model,
                         event = TRUE,
                         time_unit = "months",
                         rate_per = 1000) {
+  regression_table(model, effect_digits, p_digits, full, event, time_unit, rate_per)
+}
+
+# Use the same estimates for display and drawing. Only the public table rounds
+# the numeric columns. The forest plot uses the original values and intervals.
+regression_table <- function(model, effect_digits, p_digits, full, event, time_unit,
+                             rate_per, keep_precision = FALSE) {
 
   # 1. 模型类型自动检测 -------------------------------------------------
   if (inherits(model, "svycoxph")) {
@@ -301,7 +309,6 @@ yyds_table2 <- function(model,
     margin <- critical * coefs[term, se_col]
     values <- c(estimate, estimate - margin, estimate + margin)
     if (model_type != "linear") values <- exp(values)
-    values <- round(values, effect_digits)
     data.frame(
       Variable = label, Effect = values[1L], Lower_CI = values[2L],
       Upper_CI = values[3L], p_value = coefs[term, p_col], reference = FALSE
@@ -357,22 +364,23 @@ yyds_table2 <- function(model,
   p <- result$p_value
   result$Significance <- ifelse(p < 0.001, "***",
                                 ifelse(p < 0.01, "**", ifelse(p < 0.05, "*", "")))
-  result$p_value <- sprintf(paste0("%.", p_digits, "f"), p)
-  result$p_value[is.na(p)] <- NA_character_
-  result$p_value[!is.na(p) & as.numeric(result$p_value) == 0] <- paste0("<", 10^(-p_digits))
+  result$p_value <- format_regression_p(p, p_digits)
   result$p_value[result$reference] <- "-"
 
   # 5. 格式化输出列
   effect_format <- paste0("%.", effect_digits, "f")
   is_ref <- result$reference
+  estimate_cols <- c("Effect", "Lower_CI", "Upper_CI")
+  display <- round(result[estimate_cols], effect_digits)
+  if (!keep_precision) result[estimate_cols] <- display
 
   result$Effect_CI <- ifelse(
     is.na(result$Effect), NA,
     ifelse(is_ref, "Ref",
            paste0(
-             sprintf(effect_format, result$Effect),
-             " (", sprintf(effect_format, result$Lower_CI),
-             "-", sprintf(effect_format, result$Upper_CI), ")"
+             sprintf(effect_format, display$Effect),
+             " (", sprintf(effect_format, display$Lower_CI),
+             "-", sprintf(effect_format, display$Upper_CI), ")"
            ))
   )
 
@@ -412,11 +420,21 @@ yyds_table2 <- function(model,
     response <- if (is.null(args$event)) args$time2 else args$event
   }
   attr(final_result, "yyds") <- list(
+    type = "regression",
     outcome = if (is.name(response)) as.character(response),
     exposure = if (is.name(f[[3L]])) as.character(f[[3L]]),
     weighted = inherits(model, c("svyglm", "svycoxph"))
   )
   return(final_result)
+}
+
+format_regression_p <- function(p, digits) {
+  threshold <- 10^(-digits)
+  fmt <- paste0("%.", digits, "f")
+  out <- sprintf(fmt, p)
+  out[is.na(p)] <- NA_character_
+  out[!is.na(p) & p < threshold] <- paste0("<", sprintf(fmt, threshold))
+  out
 }
 
 # Surv 已把原始状态码转换为事件指示值。二项模型以首个因子水平为参照。

@@ -43,7 +43,8 @@ yyds_uni_analysis(
 
 \item{effect_digits}{效应值保留的小数位数，默认2。}
 
-\item{p_digits}{P值保留的小数位数，默认3。}
+\item{p_digits}{P值保留的小数位数，默认3。
+小于显示精度的P值用不等式表示，例如保留3位小数时显示为 \code{<0.001}。}
 
 \item{full}{逻辑值，是否返回完整模型细节（估计值、置信区间上下界）。默认FALSE。}
 

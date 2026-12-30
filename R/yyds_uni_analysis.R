@@ -19,6 +19,7 @@
 #'   默认NULL（此时为Cox模型）。
 #' @param effect_digits 效应值保留的小数位数，默认2。
 #' @param p_digits P值保留的小数位数，默认3。
+#'   小于显示精度的P值用不等式表示，例如保留3位小数时显示为 `<0.001`。
 #' @param full 逻辑值，是否返回完整模型细节（估计值、置信区间上下界）。默认FALSE。
 #' @param event 逻辑值，是否在二分类结局中包含事件数/样本数（Events, n/N）。默认FALSE。
 #'   各单因素模型分别按实际入模记录计数。分类变量分水平统计，连续变量显示该模型的总计。
@@ -77,7 +78,8 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
 
   # 保留结局名供导出使用，不在表格中增加列。
   univariable_table <- function(x) {
-    attr(x, "yyds") <- list(outcome = outcome, univariable = TRUE, weighted = !is.null(design))
+    attr(x, "yyds") <- list(type = "univariable", outcome = outcome, univariable = TRUE,
+                            weighted = !is.null(design))
     x
   }
 
@@ -119,20 +121,6 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
     } else {
       sprintf(paste0("%.", digits, "f"), x)
     }
-  }
-
-  # 格式化P值
-  format_pvalue <- function(p, digits) {
-    if (is.character(p)) return(p)
-    if (length(p) == 0) return(NA_character_)
-    sapply(p, function(x) {
-      if (is.na(x)) return(NA_character_)
-      if (x < 0.001) {
-        "<0.001"
-      } else {
-        sprintf(paste0("%.", digits, "f"), x)
-      }
-    })
   }
 
   # ==================== 参数标准化 ====================
@@ -335,7 +323,7 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
               estimate = format_effect(matched_row$estimate, exponentiate, effect_digits),
               conf.low = format_effect(matched_row$conf.low, exponentiate, effect_digits),
               conf.high = format_effect(matched_row$conf.high, exponentiate, effect_digits),
-              p.value = format_pvalue(matched_row$p.value, p_digits),
+              p.value = format_regression_p(matched_row$p.value, p_digits),
               P = matched_row$p.value,
               events_n_N = events_total[i + 1],
               VARS = var
@@ -377,7 +365,7 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
           estimate = format_effect(matched_row$estimate, exponentiate, effect_digits),
           conf.low = format_effect(matched_row$conf.low, exponentiate, effect_digits),
           conf.high = format_effect(matched_row$conf.high, exponentiate, effect_digits),
-          p.value = format_pvalue(matched_row$p.value, p_digits),
+          p.value = format_regression_p(matched_row$p.value, p_digits),
           P = matched_row$p.value,
           events_n_N = if (is.null(count)) "-" else count(seq_along(predictor)),
           VARS = var
@@ -521,7 +509,7 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
 
   # ==================== 多因素结果整理 ====================
   multi_results <- tryCatch({
-    yyds_table2(final_model, time_unit = NULL)
+    yyds_table2(final_model, effect_digits = effect_digits, p_digits = p_digits, time_unit = NULL)
   }, error = function(e) {
     cat(paste("yyds_table2 执行失败：", e$message))
     cat("使用 broom::tidy 作为备选方案")
@@ -529,7 +517,7 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
       (model_type == "glm" && family_name %in% c("binomial", "quasibinomial", "poisson", "quasipoisson"))
     tidy_result <- broom::tidy(final_model, conf.int = TRUE, exponentiate = exponentiate)
     if("p.value" %in% names(tidy_result)) {
-      tidy_result$p.value <- format_pvalue(tidy_result$p.value, p_digits)
+      tidy_result$p.value <- format_regression_p(tidy_result$p.value, p_digits)
     }
     return(tidy_result)
   })
@@ -559,7 +547,7 @@ yyds_uni_analysis <- function(data = NULL, vars, outcome,
 
     if (!is.null(ph_results)) {
       ph_results$Chisq <- sprintf("%.3f", ph_results$Chisq)
-      ph_results$`P-value` <- format_pvalue(ph_results$`P-value`, p_digits)
+      ph_results$`P-value` <- format_regression_p(ph_results$`P-value`, p_digits)
       ph_results$Variable[ph_results$Variable == "GLOBAL"] <- "GLOBAL (全局检验)"
     }
   } else if (model_type != "cox" && ph_test) {

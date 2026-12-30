@@ -23,6 +23,7 @@
 #' @param ticks_at X轴刻度点，用于控制森林图的坐标刻度。
 #'
 #' @return 返回一个列表：`table` 为格式化后的回归结果汇总表，`plot` 为森林图对象。
+#'   森林图的点和区间使用模型原始估计值，表格中的数值保留两位小数。
 #'
 #' @details
 #'   - 若指定 `time`，则进行 Cox 生存分析。
@@ -149,7 +150,7 @@ yyds_sub_analysis <- function(data = NULL,
     stop("\n 'time' and 'family_type' cannot both be provided.")
   }
 
-  info <- list(outcome = status, exposure = exposure, adjust = adjust_vars,
+  info <- list(type = "subgroup", outcome = status, exposure = exposure, adjust = adjust_vars,
                weighted = !is.null(design))
   bt <- function(x) paste0("`", x, "`")
 
@@ -167,7 +168,10 @@ yyds_sub_analysis <- function(data = NULL,
 
   # 每个模型单独取暴露和总人数。同名亚组不会跨分层合计。
   extract_exposure_rows <- function(fit) {
-    tab <- yyds_table2(fit, full = TRUE, event = TRUE, time_unit = NULL)
+    tab <- regression_table(
+      fit, effect_digits = 2, p_digits = 3, full = TRUE, event = TRUE,
+      time_unit = NULL, rate_per = NULL, keep_precision = TRUE
+    )
     mf <- stats::model.frame(fit)
     x <- mf[[exposure]]
     if (is.factor(x) || is.character(x)) {
@@ -213,7 +217,8 @@ yyds_sub_analysis <- function(data = NULL,
         .$p_interaction[1] <- NA
 
         new_row <- .[1, ]
-        new_row[] <- ""
+        new_row[-(8:10)] <- ""
+        new_row[8:10] <- NA_real_
         new_row$Stratum <- a
         new_row$Subgroup <- a
         new_row$p_interaction <- b
@@ -221,8 +226,6 @@ yyds_sub_analysis <- function(data = NULL,
         rbind(new_row, .)
       }) %>%
       dplyr::ungroup()
-
-    dt_plot[, c(8:10)] <- sapply(dt_plot[, c(8:10)], as.numeric)
 
     extreme_idx <- is.infinite(dt_plot[[8]]) | is.na(dt_plot[[8]]) |
       is.infinite(dt_plot[[9]]) | is.na(dt_plot[[9]]) |

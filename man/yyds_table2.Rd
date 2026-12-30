@@ -29,7 +29,8 @@ binomial/quasibinomial, poisson/quasipoisson, or gaussian family.
 
 \item{effect_digits}{Number of decimal places for effect estimates. Default is 2.}
 
-\item{p_digits}{Number of decimal places for p-values. Default is 3.}
+\item{p_digits}{Number of decimal places for p-values. Default is 3.
+Smaller values are shown as inequalities, e.g. \code{<0.001} at 3 decimals.}
 
 \item{full}{Logical, whether to return full model details (estimate, CI bounds).
 Default is TRUE.}

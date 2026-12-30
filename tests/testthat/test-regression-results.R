@@ -29,6 +29,22 @@ test_that("significance uses unrounded P values on both sides of 0.05", {
   }
 })
 
+test_that("regression tables use the requested precision for small P values", {
+  x <- seq_len(40)
+  error <- residuals(lm(sin(x) ~ x))
+  se <- summary(lm(error ~ x))$coefficients["x", 2L]
+  d <- data.frame(x, y = error + x * se * qt(1 - 0.0008 / 2, 38))
+  fit <- glm(y ~ x, data = d)
+  for (digits in 2:4) {
+    invisible(capture.output(
+      uni <- yyds_uni_analysis(d, "x", "y", family = gaussian(), p_digits = digits)
+    ))
+    multi <- yyds_table2(fit, p_digits = digits)
+    expect_identical(uni[["p-value"]], c("<0.01", "<0.001", "0.0008")[digits - 1L])
+    expect_identical(multi[["p-value"]], uni[["p-value"]])
+  }
+})
+
 test_that("univariable counts use each fit, retaining P values and full output", {
   d <- data.frame(
     group = factor(rep(c("A", "B"), each = 6)), time = c(NA, 3:7, 2:7),
@@ -87,6 +103,14 @@ test_that("subgroup totals are local and no covariate can fill an empty exposure
   ))
   no <- trimws(a$table$Subgroup) == "No"
   expect_equal(a$table$total_event_N[no], c("21/60", "14/40"))
+  fit <- survival::coxph(survival::Surv(time, death) ~ x + age, subset(d, g1 == "No"))
+  points <- attr(a$plot, "plot_data")
+  first <- which(points$Stratum == "g1" & trimws(points$Subgroup) == "No")
+  expect_length(first, 1L)
+  expect_equal(as.numeric(points[first, c("hr", "lower", "upper")]),
+               unname(exp(c(coef(fit)["x"], confint(fit)["x", ]))), tolerance = 1e-12)
+  expect_identical(a$table[["HR (95% CI)"]][which(no)[1L]],
+                   yyds_table2(fit)[["HR (95% CI)"]][1L])
 
   # Q3 exists in the raw data but is lost in the model after NA omission.
   d$group[1L] <- "Q3"
@@ -102,6 +126,14 @@ test_that("subgroup totals are local and no covariate can fill an empty exposure
     expect_equal(trimws(group$group), c("Q1", "Q2"))
     expect_equal(group$total_event_N, rep(paste0(sum(d$death[2:60]), "/59"), 2))
     expect_false(any(trimws(a$table$group) == "age", na.rm = TRUE))
+    points <- attr(a$plot, "plot_data")
+    pick <- trimws(points$Subgroup) == "No" & trimws(points$group) == "Q2"
+    model <- if (weighted) {
+      survey::svyglm(death ~ group + age, subset(design, g1 == "No"), family = quasibinomial())
+    } else {
+      glm(death ~ group + age, data = subset(d, g1 == "No"), family = binomial())
+    }
+    expect_equal(points$or[which(pick)], unname(exp(coef(model)["groupQ2"])), tolerance = 1e-10)
   }
   # The empty level must not make the otherwise estimable survey Cox fit singular.
   a <- suppressMessages(yyds_sub_analysis(

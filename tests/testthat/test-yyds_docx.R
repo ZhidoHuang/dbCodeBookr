@@ -153,6 +153,11 @@ test_that("auto titles distinguish list keys from author captions and use raw na
   weighted <- yyds_svytable1(survey, "~cyl", vars_categ = "am")
   expect_equal(pages(weighted)[[1]]$title, "Baseline characteristics according to cyl")
   expect_match(pages(weighted)[[1]]$notes[1], "unweighted counts and weighted percentages")
+  # Column labels can also be group names in a baseline table.
+  names(weighted)[2:3] <- c("Model", "AUC")
+  names(weighted)[1L] <- "Variable"
+  names(weighted)[names(weighted) == "Overall"] <- "All"
+  expect_equal(pages(weighted)[[1]]$title, "Baseline characteristics according to cyl")
 
   uni <- yyds_uni_analysis(mtcars, vars = "wt", outcome = "mpg", family = gaussian())
   expect_equal(pages(list(mpg = uni))[[1]]$title, "Univariable associations with mpg")

@@ -63,8 +63,9 @@ Requires the optional packages officer and flextable.
 No models are refitted. Results from \code{\link{yyds_svytable1}},
 \code{\link{yyds_uni_analysis}}, \code{\link{yyds_table2}},
 \code{\link{yyds_sub_analysis}} and \code{\link{yyds_prediction}}
-carry information for titles and notes as a table attribute. Pass the
-original R results. Older tables and spreadsheets can lack this information,
+identify the table type and supply details for titles and notes through
+a table attribute. Pass the original R results.
+Older tables and spreadsheets can lack this information,
 in which case the caption may be generic. Named lists use their names as
 captions, except when the name identifies the grouping variable, exposure
 or outcome. For a baseline table from tableone, use a list named by the

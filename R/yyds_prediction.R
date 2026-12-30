@@ -171,7 +171,7 @@ yyds_prediction <- function(
   result$predictions <- predictions
   result$sample <- data.frame(row = rows, fold = fold)
   result$validation <- validation
-  info <- list(outcome = outcome, exposure = unname(exposure), base = base_vars,
+  info <- list(type = "prediction", outcome = outcome, exposure = unname(exposure), base = base_vars,
                folds = if (validation == "cv") folds)
   result$table$Validation <- validation
   attr(result$table, "yyds") <- info

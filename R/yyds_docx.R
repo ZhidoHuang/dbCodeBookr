@@ -37,8 +37,9 @@
 #'   No models are refitted. Results from \code{\link{yyds_svytable1}},
 #'   \code{\link{yyds_uni_analysis}}, \code{\link{yyds_table2}},
 #'   \code{\link{yyds_sub_analysis}} and \code{\link{yyds_prediction}}
-#'   carry information for titles and notes as a table attribute. Pass the
-#'   original R results. Older tables and spreadsheets can lack this information,
+#'   identify the table type and supply details for titles and notes through
+#'   a table attribute. Pass the original R results.
+#'   Older tables and spreadsheets can lack this information,
 #'   in which case the caption may be generic. Named lists use their names as
 #'   captions, except when the name identifies the grouping variable, exposure
 #'   or outcome. For a baseline table from tableone, use a list named by the
@@ -173,17 +174,31 @@ docx_frame <- function(x, key = "") {
   group <- info$group
   notes <- NULL
   terms <- cols
-  if (all(c("Stratum", "Subgroup", "Events, n/N", "p-value",
-            "p_interaction") %in% cols) && any(endsWith(cols, " (95% CI)"))) {
+  # Older results and user-supplied tables may only have column names.
+  type <- info$type
+  subgroup_cols <- c("Stratum", "Subgroup", "Events, n/N", "p-value", "p_interaction")
+  has_subgroups <- all(subgroup_cols %in% cols) && any(endsWith(cols, " (95% CI)"))
+  if (is.null(type)) {
+    type <- if (univariable || isTRUE(info$univariable)) {
+      "univariable"
+    } else if (has_subgroups) {
+      "subgroup"
+    } else if ("Characteristics" %in% cols || "Overall" %in% cols) {
+      "baseline"
+    } else if ("Model" %in% cols &&
+               any(c("AUC", "C_index", "Brier", "Delta_AUC", "Delta_C", "NRI", "IDI") %in% cols)) {
+      "prediction"
+    }
+  }
+  if (identical(type, "subgroup") && has_subgroups) {
     return(docx_subgroup(as.data.frame(x), info))
   }
-  if ("Model" %in% cols &&
-      any(c("AUC", "C_index", "Brier", "Delta_AUC", "Delta_C", "NRI", "IDI") %in% cols)) {
+  if (identical(type, "prediction") && "Model" %in% cols) {
     return(docx_prediction(as.data.frame(x), info))
   }
-  title <- if (univariable || isTRUE(info$univariable)) {
+  title <- if (identical(type, "univariable")) {
     if (length(outcome)) paste("Univariable associations with", outcome) else "Univariable regression"
-  } else if ("Characteristics" %in% cols || "Overall" %in% cols) {
+  } else if (identical(type, "baseline")) {
     if (!length(group) && all(c("Variable", "p", "test") %in% cols) &&
         nzchar(key) && !grepl("[[:space:]]", key)) group <- key
     rows <- as.character(x[[1]])
